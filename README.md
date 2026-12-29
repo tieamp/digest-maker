@@ -30,8 +30,9 @@
 
 | ファイル | 中身 |
 |---|---|
-| index.html / app.js | 画面と動画作り |
-| flare.js | 光の演出 |
+| index.html / js/app-….js | 画面と動画作り（名前の後ろは版ごとに変わる） |
+| js/flare-….js | 光の演出 |
+| app.js | 前の版。更新直後に古い画面が残っている人のために置いてある |
 | match.js | 曲の自動判別 |
 | songs.json | 曲ごとの判別用データ（歌詞は入っていない） |
 | jk/ logo.png demo.jpg | ジャケット、ロゴ、見本の写真 |
