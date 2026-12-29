@@ -5,13 +5,15 @@ const cl = x => Math.max(0, Math.min(1, x)), eo = x => 1 - Math.pow(1 - cl(x), 3
 const parseT = s => { const m = String(s).trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); return m ? (+m[1] || 0) * 60 + +m[2] : NaN; };
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), hue = p => { p = ((p % 1) + 1) % 1 * 6; const a = rgb(C[Math.floor(p) % 6]), b = rgb(C[(Math.floor(p) + 1) % 6]), k = p % 1; return a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(); };
 const loadImg = src => new Promise((r, j) => { const m = new Image(); m.onload = () => r(m); m.onerror = () => j(Error('画像を読み込めませんでした')); m.src = src; });
-const loadBlob = async b => { const u = URL.createObjectURL(b); try { return await loadImg(u); } finally { URL.revokeObjectURL(u); } };
+const loadBlob = async b => { const u = URL.createObjectURL(b); try { const m = await loadImg(u); return m; } catch { return await loadImg(await new Promise((r, j) => { const f = new FileReader(); f.onload = () => r(f.result); f.onerror = () => j(Error('画像を読み込めませんでした')); f.readAsDataURL(b); })); } finally { setTimeout(() => URL.revokeObjectURL(u), 5000); } };
 
 /* ---------- 曲の保管（このブラウザの中） ---------- */
 let dbh = null, songs = [];
 const open = () => new Promise((r, j) => { const q = indexedDB.open('gc-digest', 1); q.onupgradeneeded = () => { q.result.createObjectStore('songs', { keyPath: 'id' }); q.result.createObjectStore('meta'); }; q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
 const tx = (st, mode, fn) => new Promise((r, j) => { if (!dbh) return r(); const t = dbh.transaction(st, mode), q = fn(t.objectStore(st)); t.oncomplete = () => r(q && q.result); t.onerror = t.onabort = () => j(t.error); });
-const store = ({ id, title, jacket, feat, dur, pcm, lyrics, text }) => tx('songs', 'readwrite', s => s.put({ id, title, jacket, feat, dur, pcm, lyrics, text }));
+const store = async ({ id, title, jacket, feat, dur, pcm, lyrics, text }) => { let jb = null; try { jb = jacket ? await jacket.arrayBuffer() : null; } catch {} return tx('songs', 'readwrite', s => s.put({ id, title, jacket: jb ? null : jacket, jb, feat, dur, pcm, lyrics, text })); };
+/* 保存した画像を戻す。前の版で保存したもの（Blob）もそのまま使う */
+const wake = s => { if (s.jb) s.jacket = new Blob([s.jb], { type: 'image/jpeg' }); delete s.jb; return s; };
 const byId = id => songs.find(s => s.id === id), uid = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 /* TuneCoreに登録されている曲（曲名, ジャケット）。イントロとインスト版は除く */
 const ALB = [
@@ -300,18 +302,25 @@ $('fxb').onclick = fxAuto; $('fxc').onclick = () => { save0(); fx = []; fxList()
 
 /* ---------- セットリスト ---------- */
 /* 曲を選んだら、その曲の音源と動画を照らし合わせて、歌詞の位置まで合わせる */
+/* 曲名を自由に入れる欄。入れた曲は「曲の登録」の「そのほか」に残り、次からは一覧で選べる */
+function nameBox(r, own) {
+  const w = document.createElement('div'), n = document.createElement('input'), ok = async () => {
+    const v = n.value.trim(); if (!v || own && v === own.title) return; const k = key(v), same = songs.find(x => x !== own && (x.title === v || k && key(x.title) === k)); if (same) return choose(r, same.id);
+    if (own) { own.title = v; await store(own).catch(() => {}); } else { const m = { id: uid(), title: v, jacket: null, lyrics: [], text: '' }; await face(m); songs.push(m); await store(m).catch(() => {}); await choose(r, m.id); } sortSongs(); grid(); list(); cutList(); await fonts(); paint();
+  }; w.className = 'nm'; n.value = own?.title || ''; n.placeholder = '曲名を入力'; n.maxLength = 60; n.setAttribute('aria-label', '曲名を入力'); n.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } }; w.append(n, btn(own ? '直す' : '決定', ok)); return w;
+}
 async function choose(r, id) {
   const [ci] = cutAt(r.t + .01), S = srcs[cuts[ci].s], s = byId(id); if (s && s.feat && S.feat && !S.man[id] && !S.segs.some(g => g.id === id)) { $('rn').hidden = false; $('rn').textContent = `「${s.title}」の歌詞の位置を探しています`; try { S.man[id] = ends(await ask({ kind: 'match', live: S.feat, songs: [{ id, feat: s.feat }] }), S.dur).filter(g => g.id); } catch {} if (!S.man[id]?.length) delete S.man[id]; }
-  if (solo) { const nx = runs[runs.indexOf(r) + 1]?.t ?? srcs[0].dur, g = (S.man[id] || S.segs.filter(g => g.id === id)).filter(g => g.end > r.t && g.t < nx); r.id = id; r.segs = g.length ? g.map(g => ({ t: Math.max(r.t, g.t), off: g.off })) : [{ t: r.t, off: null }]; if (r.segs[0].t > r.t) r.segs.unshift({ t: r.t, off: r.segs[0].t - r.t < 1.5 ? r.segs[0].off : null }); list(); }
+  if (solo) { const nx = runs[runs.indexOf(r) + 1]?.t ?? srcs[0].dur, g = (S.man[id] || S.segs.filter(g => g.id === id)).filter(g => g.end > r.t && g.t < nx); r.id = id; r.segs = g.length ? g.map(g => ({ t: Math.max(r.t, g.t), off: g.off })) : [{ t: r.t, off: null }]; if (r.segs[0].t > r.t) r.segs.unshift({ t: r.t, off: r.segs[0].t - r.t < 1.5 ? r.segs[0].off : null }); list(); cutList(); }
   else { const e = runs[runs.indexOf(r) + 1]?.t ?? 1e9, st = starts(); save0(); cuts.forEach((c, i) => { if (st[i] >= r.t - .05 && st[i] < e - .05) c.song = id; }); if (!S.segs.some(g => g.id)) S.guess = id; sync(); lock(false); } paint(); fonts();
 }
 function list() {
   const B = $('runs'); B.textContent = ''; pad = null; document.body.classList.remove('lyon'); $('rn').hidden = runs.length > 0; if (!runs.length) $('rn').textContent = '動画を選ぶと、ここに曲が並びます。';
   runs.forEach((r, i) => {
     const d = document.createElement('div'); d.className = 'run'; const t = document.createElement('input'); t.value = mmss(r.t); t.disabled = !i || !solo; t.setAttribute('aria-label', `${i + 1}曲目の始まり`); t.onchange = () => { const v = parseT(t.value); if (isNaN(v) || v <= runs[i - 1].t || runs[i + 1] && v >= runs[i + 1].t || v >= total()) return void (t.value = mmss(r.t)); r.t = v; r.segs = r.segs.filter((s, k) => k === r.segs.length - 1 || r.segs[k + 1].t > v); if (r.segs[0].t > v || r.segs.length === 1) r.segs[0].t = v; list(); go(v); };
-    const s = document.createElement('select'); s.setAttribute('aria-label', `${i + 1}曲目`); s.append(new Option('曲名を選んでください', '')); let gp = null; songs.forEach(o => { if (!gp || gp.label !== albumOf(o)) { gp = document.createElement('optgroup'); gp.label = albumOf(o); s.append(gp); } gp.append(new Option(o.title, o.id)); }); s.value = r.id || ''; s.onchange = () => choose(r, s.value || null);
-    const x = document.createElement('button'); x.textContent = '消す'; x.disabled = runs.length < 2; x.hidden = !solo; x.onclick = () => { runs.splice(i, 1); runs[0].t = 0; list(); paint(); }; d.append(t, s, x);
-    const o = byId(r.id), a = document.createElement('div'); a.className = 'adj'; const S = cuts.length ? srcs[cuts[cutAt(r.t + .01)[0]].s] : null, man = o && S?.ly[o.id]?.length;
+    const s = document.createElement('select'); s.setAttribute('aria-label', `${i + 1}曲目`); s.append(new Option('曲名を選んでください', ''), new Option('曲名を自分で入力する', '+')); let gp = null; songs.forEach(o => { if (!gp || gp.label !== albumOf(o)) { gp = document.createElement('optgroup'); gp.label = albumOf(o); s.append(gp); } gp.append(new Option(o.title, o.id)); }); s.value = r.id || ''; s.onchange = () => { if (s.value !== '+') return choose(r, s.value || null); s.value = r.id || ''; d.querySelector('.nm')?.remove(); d.querySelector('.jkb, .adj').before(nameBox(r, null)); d.querySelector('.nm input').focus(); d.querySelector('.nm input').select(); };
+    const x = document.createElement('button'); x.textContent = '消す'; x.disabled = runs.length < 2; x.hidden = !solo; x.onclick = () => { runs.splice(i, 1); runs[0].t = 0; list(); paint(); }; d.append(t, s, x); { const m = byId(r.id); if (m && rank(m) === 999) d.append(nameBox(r, m)); }
+    const o = byId(r.id), a = document.createElement('div'); a.className = 'adj'; if (o?.face) { const j = btn('', () => { jkS = o; $('fj').click(); }), c = document.createElement('canvas'), z = document.createElement('small'); j.className = 'jkb'; j.title = `「${o.title}」のジャケットを変える`; j.setAttribute('aria-label', j.title); c.width = c.height = 104; c.getContext('2d').drawImage(o.face, 0, 0, 104, 104); z.textContent = '変える'; j.append(c, z); d.append(j); } const S = cuts.length ? srcs[cuts[cutAt(r.t + .01)[0]].s] : null, man = o && S?.ly[o.id]?.length;
     if (!o) a.textContent = '曲を選ぶと、歌詞も入ります'; else if (man) a.textContent = '歌詞は手で付けたものを使っています'; else if (o.lyrics?.some(l => l.text) && r.segs.some(q => q.off != null)) { const m = document.createElement('span'), upd = () => m.textContent = r.nudge ? `歌詞を${Math.abs(r.nudge).toFixed(1)}秒${r.nudge > 0 ? '早く' : '遅く'}` : '歌詞は自動で合わせています', mv = k => () => { r.nudge = nud[r.id] = Math.round((r.nudge + k) * 10) / 10; upd(); paint(); }; upd(); a.append(m, btn('早く', mv(.1)), btn('遅く', mv(-.1))); }
     else a.textContent = o.text ? o.lyrics?.some(l => l.text) ? '歌っている位置が見つからないので、手で付けます' : '歌詞の時間がまだないので、手で付けます' : '歌詞は未登録です'; d.append(a);
     if (o && o.text && S) d.append(lyPanel(o, r, a));
@@ -426,8 +435,9 @@ $('un').onclick = () => { if (!cur) return; cur--; if (!ed.lines[cur].text) ed.l
 $('sp').onclick = () => { if (ad.paused) { ad.play(); $('tap').focus(); } else ad.pause(); }; ad.onplay = () => $('sp').textContent = '止める'; ad.onpause = () => $('sp').textContent = '曲を流す';
 $('dl').addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|TEXTAREA/.test(e.target.tagName) && !ad.paused) { e.preventDefault(); if (!e.repeat) stamp(); } }); $('dl').addEventListener('keyup', e => { if (e.code === 'Space' && e.target.tagName === 'BUTTON' && !ad.paused) e.preventDefault(); });
 $('lt').onchange = build; $('st').onchange = () => { ed.title = $('st').value.trim() || ed.title; commit(); }; $('dc').onclick = () => $('dl').close(); $('dl').onclose = () => { ad.pause(); commit(); ed = null; sortSongs(); grid(); list(); paint(); };
-$('ja').onclick = () => $('fj').click(); $('au').onclick = () => $('fs').click();
-$('fj').onchange = async e => { const f = e.target.files[0], s = ed; e.target.value = ''; if (!f) return; try { const m = await loadBlob(f), c = document.createElement('canvas'), k = Math.min(m.width, m.height); c.width = c.height = 720; c.getContext('2d').drawImage(m, (m.width - k) / 2, (m.height - k) / 2, k, k, 0, 0, 720, 720); s.jacket = await new Promise(r => c.toBlob(r, 'image/jpeg', .9)); await face(s); await store(s); $('dm').textContent = 'ジャケットを入れました'; } catch (x) { $('dm').textContent = x.message; } };
+$('ja').onclick = () => { jkS = null; $('fj').click(); }; $('au').onclick = () => $('fs').click();
+let jkS = null;
+$('fj').onchange = async e => { const f = e.target.files[0], s = jkS || ed, say = m => { $('dm').textContent = m; if (jkS) { $('rn').hidden = false; $('rn').textContent = m; } }; e.target.value = ''; if (!f || !s) return; try { const m = await loadBlob(f), c = document.createElement('canvas'), k = Math.min(m.width, m.height); c.width = c.height = 720; c.getContext('2d').drawImage(m, (m.width - k) / 2, (m.height - k) / 2, k, k, 0, 0, 720, 720); s.jacket = await new Promise(r => c.toBlob(r, 'image/jpeg', .9)); await face(s); await store(s); grid(); list(); paint(); say(`「${s.title}」のジャケットを入れました`); } catch { say('この画像は読めませんでした。jpgかpngの画像を選んでください'); } jkS = null; };
 $('fs').onchange = async e => { const f = e.target.files[0], s = ed; e.target.value = ''; if (!f) return; $('sa').textContent = '音源を読んでいます'; try { await addAudio(s, f); await store(s); if (ed === s) { audioOf(); showLines(); } } catch (x) { $('sa').textContent = x.message; } };
 $('del').onclick = async () => { if (!delArm) { delArm = true; $('del').textContent = 'もう一度押すと削除します'; return; } const s = ed; $('dl').close(); songs = songs.filter(x => x !== s); await tx('songs', 'readwrite', q => q.delete(s.id)); runs.forEach(r => { if (r.id === s.id) { r.id = null; r.segs = [{ t: r.t, off: null }]; } }); cuts.forEach(c => { if (c.song === s.id) c.song = null; }); srcs.forEach(z => { if (z.guess === s.id) z.guess = null; z.segs.forEach(g => { if (g.id === s.id) { g.id = null; g.off = null; } }); }); grid(); list(); paint(); };
 /* 控え */
@@ -462,7 +472,7 @@ async function fonts() { const s = songs.map(x => x.title + (x.text || '')).join
 $('dl').addEventListener('close', fonts);
 try {
   [logo, demo] = await Promise.all([loadImg('logo.png'), loadImg('demo.jpg')]);
-  try { dbh = await open(); songs = await tx('songs', 'readonly', s => s.getAll()) || []; } catch { $('ime').textContent = 'このブラウザでは登録を残せません。閉じると消えます。'; }
+  try { dbh = await open(); songs = (await tx('songs', 'readonly', s => s.getAll()) || []).map(wake); } catch { $('ime').textContent = 'このブラウザでは登録を残せません。閉じると消えます。'; }
   /* 曲の一覧を入れる。前の版で曲として入れていたアルバム名は、手つかずなら外す */
   let seeded; try { seeded = await tx('meta', 'readonly', s => s.get('seed')); } catch {}
   if (!(seeded >= 2)) {
@@ -481,6 +491,7 @@ try {
     await tx('meta', 'readwrite', s => s.put(4, 'seed'));
   } catch {}
   sortSongs();
+  { const img = {}, get = j => img[j] ??= fetch(`jk/${j}.jpg`).then(r => r.blob()).then(b => /^image/.test(b.type) ? b : null).catch(() => null); await Promise.all(songs.map(async s => { if (s.jacket) try { await loadBlob(s.jacket); return; } catch {} const j = PRE[rank(s)]?.[1], b = j && await get(j); if (b) { s.jacket = b; await store(s).catch(() => {}); } })); }
   await Promise.all([...songs, blank].map(face)); fxTiles(); fxList(); await fonts(); grid(); paint(); needLy();
 } catch (e) { $('ver').textContent = '準備に失敗しました：' + e.message; }
 window.__t = { get runs() { return runs; }, get songs() { return songs; }, get result() { return result; }, get cuts() { return cuts; }, get srcs() { return srcs; }, get T() { return T; }, get fx() { return fxs; }, go, chorus };
