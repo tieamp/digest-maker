@@ -15,7 +15,9 @@ const tx = (st, mode, fn) => new Promise((r, j) => { if (!dbh) return r(); const
 const store = async ({ id, title, jacket, feat, dur, pcm, lyrics, text }) => { let jb = null; try { jb = jacket ? await jacket.arrayBuffer() : null; } catch {} return tx('songs', 'readwrite', s => s.put({ id, title, jacket: jb ? null : jacket, jb, feat, dur, pcm, lyrics, text })); };
 /* 保存した画像を戻す。前の版で保存したもの（Blob）もそのまま使う */
 const wake = s => { if (s.jb) s.jacket = new Blob([s.jb], { type: 'image/jpeg' }); delete s.jb; return s; };
-const byId = id => songs.find(s => s.id === id), uid = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+/* 曲以外の区間（MCなど）は、頭に ~ を付けた文字をそのまま番号代わりに使う */
+const isMC = id => typeof id === 'string' && id[0] === '~', MCS = ['MC', '自己紹介', 'お知らせ'], mcs = new Map(), mcOf = id => { if (!mcs.has(id)) mcs.set(id, { id, title: id.slice(1), mc: true, get face() { return blank.face; } }); return mcs.get(id); };
+const byId = id => isMC(id) ? mcOf(id) : songs.find(s => s.id === id), uid = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 /* TuneCoreに登録されている曲（曲名, ジャケット）。イントロとインスト版は除く */
 const ALB = [
   ['シングル', [['DASH FOR MY DREAM', 'dash'], ['やるときやるガール！', 'yaru'], ['Anniversaryyyyy!!!!!', 'anniv']]],
@@ -50,9 +52,12 @@ const FL = makeFlare(W, VH, C), WV = makeWave(W, H, C, hue);
 const cv = $('cv'), g = cv.getContext('2d'), tiny = document.createElement('canvas'); tiny.width = 20; tiny.height = 12; const tg = tiny.getContext('2d');
 /* 描く細かさ。4Kで書き出すときだけ2倍にする（座標は1080×1350のまま） */
 let K = 1;
-async function scale(k) { if (k !== K) { K = k; cv.width = W * k; cv.height = H * k; g.setTransform(k, 0, 0, k, 0, 0); await Promise.all([...songs, blank].filter(s => k === 1 || runs.some(r => byId(r.id) === s)).map(face)); } g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; }
+async function scale(k) { if (k !== K) { K = k; cv.width = W * k; cv.height = H * k; g.setTransform(k, 0, 0, k, 0, 0); await Promise.all([...songs, blank].filter(s => k <= 1 || runs.some(r => byId(r.id) === s || s === blank && isMC(r.id))).map(face)); } g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; }
 const FF = 'Anton,"Zen Kaku Gothic New",sans-serif';
 function fit(c, t, w, s, min) { for (; ; s -= 2) { c.font = `900 ${s}px ${FF}`; if (s <= min || c.measureText(t).width <= w) return s; } }
+/* 曲名と、その横に小さめに添える備考（新曲など）。入りきる大きさにして書く */
+function name(o, x, y, w, s, min) { const f = z => { g.font = `900 ${z}px ${FF}`; }, m = z => { f(z); const a = g.measureText(o.title).width; if (!o.note) return [a, a]; f(Math.round(z * .7)); return [a, a + g.measureText(o.note).width]; }; while (s > min && m(s)[1] > w) s -= 2; const [a] = m(s); f(s); g.fillText(o.title, x, y); if (o.note) { f(Math.round(s * .7)); g.fillText(o.note, x + a, y); } }
+function heart(x, y, h) { g.beginPath(); g.moveTo(x, y + h * .5); g.bezierCurveTo(x - h * .95, y - h * .1, x - h * .5, y - h * .75, x, y - h * .25); g.bezierCurveTo(x + h * .5, y - h * .75, x + h * .95, y - h * .1, x, y + h * .5); g.fill(); }
 function disc(s, x, y, R, a) {
   g.save(); g.translate(x, y); g.fillStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.arc(8, 14, R + 2, 0, TAU); g.fill();
   g.save(); g.rotate(a); g.drawImage(s.face, -R, -R, R * 2, R * 2); g.restore();
@@ -71,7 +76,7 @@ function drawLyric(ly) {
 /* v: {put(ctx,dx,dy,dw,dh)} 映像を描く関数、b: 48本の音の強さ */
 function draw(t, END, put, b, st) {
   const av = (i, j) => { let s = 0; for (let k = i; k < j; k++) s += b[k]; return s / (j - i); }, lo = av(0, 8), mi = av(12, 30), hi = av(32, 48), R0 = st.runs; let n = 0; while (n + 1 < R0.length && t >= R0[n + 1].t) n++;
-  const S = R0.map(r => byId(r.id) || blank), s = S[n], u = t - (n ? R0[n].t : -9), p = S[n - 1]; let k;
+  let num = 0; const S = R0.map(r => { const o = byId(r.id) || blank; return { title: o.title, face: o.face, mc: o.mc, no: o.mc ? 0 : ++num, note: st.notes?.[r.id] || '' }; }), s = S[n], u = t - (n ? R0[n].t : -9), p = S[n - 1]; let k;
   g.globalAlpha = 1; g.fillStyle = '#070B18'; g.fillRect(0, 0, W, H); g.save(); g.beginPath(); g.rect(0, 0, W, VH); g.clip(); put(g, 0, 0, W, VH); if (st.fx) FL.paint(g, t, st.fx, st.power); g.restore();
   tg.drawImage(cv, 0, 0, W * K, VH * K, 0, 0, 20, 12); g.imageSmoothingQuality = 'high'; g.save(); g.beginPath(); g.rect(0, VH, W, H - VH); g.clip(); g.globalAlpha = .75; g.drawImage(tiny, -160, VH - 120, W + 320, H - VH + 260); g.globalAlpha = 1; k = g.createLinearGradient(0, VH, 0, H); k.addColorStop(0, 'rgba(7,11,24,.50)'); k.addColorStop(1, 'rgba(7,11,24,.86)'); g.fillStyle = k; g.fillRect(0, VH, W, H - VH);
   g.globalCompositeOperation = 'lighter';
@@ -80,9 +85,9 @@ function draw(t, END, put, b, st) {
   g.save(); g.translate(cx, cy); g.lineCap = 'round'; g.lineWidth = 7; for (let i = 0; i < 96; i++) { const v = b[i < 48 ? i : 95 - i] * (sw ? q : 1), a = i / 96 * TAU + Math.PI / 2, r = R + 16; g.strokeStyle = `rgba(${hue(i / 96 + t * .04)},${.45 + v * .55})`; g.beginPath(); g.moveTo(Math.cos(a) * r, Math.sin(a) * r); g.lineTo(Math.cos(a) * (r + 2 + v * 46), Math.sin(a) * (r + 2 + v * 46)); g.stroke(); } g.restore();
   if (sw) disc(p, cx - q * 640, cy, R, rot - q * 7); disc(s, sw ? cx - (1 - q) * 640 : cx, cy, R, rot - (sw ? (1 - q) * 7 : 0));
   const X = 588, XW = W - X - 44; g.textBaseline = 'alphabetic'; g.textAlign = 'left'; [3, 14, 24, 36].forEach((j, i) => { const h = 8 + b[j] * 26; g.fillStyle = Y; g.fillRect(X + i * 11, 700 - h, 7, h); }); g.fillStyle = 'rgba(255,255,255,.75)'; g.font = '30px Anton'; g.fillText('NOW PLAYING', X + 56, 699);
-  g.save(); g.beginPath(); g.rect(X - 10, 706, W - X + 10, 96); g.clip(); const e = n ? eo(u / .45) : 1; g.fillStyle = '#fff'; fit(g, s.title, XW, 68, 26); g.fillText(s.title, X, 780 + (1 - e) * 90); if (e < 1) { fit(g, p.title, XW, 68, 26); g.fillText(p.title, X, 780 - e * 90); } g.restore();
+  g.save(); g.beginPath(); g.rect(X - 10, 706, W - X + 10, 96); g.clip(); const e = n ? eo(u / .45) : 1; g.fillStyle = '#fff'; name(s, X, 780 + (1 - e) * 90, XW, 68, 26); if (e < 1) name(p, X, 780 - e * 90, XW, 68, 26); g.restore();
   g.fillStyle = 'rgba(255,255,255,.28)'; g.fillRect(X, 808, XW, 2);
-  const rh = Math.min(62, 290 / S.length), ty = i => 818 + rh * (i + .5), hy = n ? ty(n - 1) + (ty(n) - ty(n - 1)) * e : ty(0), row = (i, col, al) => { g.globalAlpha = al; g.fillStyle = col; g.font = `${rh * .44}px Anton`; g.fillText(String(i + 1).padStart(2, '0'), X + 16, ty(i) + rh * .17); fit(g, S[i].title, XW - 84, Math.round(rh * .5), 14); g.fillText(S[i].title, X + 66, ty(i) + rh * .18); g.globalAlpha = 1; };
+  const rh = Math.min(62, 290 / S.length), ty = i => 818 + rh * (i + .5), hy = n ? ty(n - 1) + (ty(n) - ty(n - 1)) * e : ty(0), row = (i, col, al) => { g.globalAlpha = al; g.fillStyle = col; g.font = `${rh * .44}px Anton`; if (S[i].mc) heart(X + 16 + rh * .2, ty(i), rh * .36); else g.fillText(String(S[i].no).padStart(2, '0'), X + 16, ty(i) + rh * .17); name(S[i], X + 66, ty(i) + rh * .18, XW - 84, Math.round(rh * .5), 14); g.globalAlpha = 1; };
   S.forEach((o, i) => row(i, i < n ? '#7C849B' : '#F1F3FA', 1)); g.fillStyle = Y; g.fillRect(X, hy - rh * .42, XW, rh * .84); g.save(); g.beginPath(); g.rect(X, hy - rh * .42, XW, rh * .84); g.clip(); S.forEach((o, i) => row(i, '#0B1430', 1)); g.restore();
   const lw = 250 * (1 + lo * .03), lh = lw * logo.height / logo.width; g.drawImage(logo, W - 169 - lw / 2, 1254 - lh / 2, lw, lh);
   g.fillStyle = Y; g.font = '50px Anton'; const dt = st.date.replace(/-/g, '.'); let ex = 46; if (dt) { g.fillText(dt, 46, 1268); ex += g.measureText(dt).width + 22; } g.fillStyle = '#fff'; if (st.venue) { let z = 30; do g.font = `900 ${z}px "Zen Kaku Gothic New",sans-serif`; while (g.measureText(st.venue).width > 740 - ex && --z > 16); g.fillText(st.venue, ex, 1265); } if (st.event) { fit(g, st.event, 690, 34, 18); g.fillText(st.event, 46, 1315); }
@@ -98,8 +103,9 @@ const late = (pr, ms, msg) => { let h; return Promise.race([pr, new Promise((_, 
 async function* guard(it, ms, msg) { try { for (;;) { const n = await late(it.next(), ms, msg); if (n.done) return; yield n.value; } } finally { it.return?.().catch?.(() => {}); } }
 /* 判別は別の枠で動かす。起動の返事がなければ、読み込み方を変えて試す */
 const jobs = new Map(); let jn = 0, wk = null;
-const start = mk => new Promise((ok, no) => { let w; try { w = mk(); } catch (e) { return no(e); } const h = setTimeout(() => { w.terminate(); no(Error('x')); }, 6000); w.onerror = () => { clearTimeout(h); no(Error('x')); }; w.onmessage = () => { clearTimeout(h); w.onmessage = e => { const { job, p, done, error } = e.data, j = jobs.get(job); if (!j) return; if (p != null) return j.p && j.p(p); jobs.delete(job); error ? j.no(Error(error)) : j.ok(done); }; w.onerror = () => { wk = null; for (const j of jobs.values()) j.no(Error('曲の判別が途中で止まりました')); jobs.clear(); }; ok(w); }; w.postMessage({ kind: 'ping' }); });
-const engine = () => wk ??= start(() => new Worker('match.js')).catch(async () => { const t = await (await fetch('match.js')).text(); return start(() => new Worker(URL.createObjectURL(new Blob([t], { type: 'text/javascript' })))); }).catch(() => { wk = null; throw Error('このブラウザでは曲の判別を動かせませんでした'); });
+const start = mk => new Promise((ok, no) => { let w; try { w = mk(); } catch (e) { return no(e); } const h = setTimeout(() => { w.terminate(); no(Error('x')); }, 6000); w.onerror = () => { clearTimeout(h); no(Error('x')); }; w.onmessage = () => { clearTimeout(h); w.onmessage = e => { const { job, p, done, error } = e.data, j = jobs.get(job); if (!j) return; if (p != null) return j.p && j.p(p); jobs.delete(job); error ? j.no(Error(error)) : j.ok(done); }; w.onerror = () => { if (w.pen) return w.pen(); wk = null; for (const j of jobs.values()) j.no(Error('曲の判別が途中で止まりました')); jobs.clear(); }; ok(w); }; w.postMessage({ kind: 'ping' }); });
+const spawn = () => start(() => new Worker('match.js')).catch(async () => { const t = await (await fetch('match.js')).text(); return start(() => new Worker(URL.createObjectURL(new Blob([t], { type: 'text/javascript' })))); });
+const engine = () => wk ??= spawn().catch(() => { wk = null; throw Error('このブラウザでは曲の判別を動かせませんでした'); });
 const ask = async (msg, p, tr = []) => { const w = await engine(); return late(new Promise((ok, no) => { jobs.set(++jn, { ok, no, p }); w.postMessage({ job: jn, ...msg }, tr); }), 240000, '曲の判別に時間がかかりすぎたので止めました'); };
 const mono = b => { const a = b.getChannelData(0).slice(); for (let c = 1; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < a.length; i++) a[i] += d[i]; } if (b.numberOfChannels > 1) for (let i = 0; i < a.length; i++) a[i] /= b.numberOfChannels; return a; };
 async function resample(pcm, from, to) { const c = new OfflineAudioContext(1, Math.max(1, Math.ceil(pcm.length * to / from)), to), b = c.createBuffer(1, pcm.length, from); b.copyToChannel(pcm, 0); const s = c.createBufferSource(); s.buffer = b; s.connect(c.destination); s.start(); return (await c.startRendering()).getChannelData(0); }
@@ -130,8 +136,8 @@ async function bars(pcm, rate, n) {
 
 /* ---------- 動画（複数）とカット ---------- */
 /* srcs: 読み込んだ動画。cuts: 使う部分 {s:動画の番号, in, out, song:手で選んだ曲}。runs: できあがりの時間での曲の並び */
-let srcs = [], cuts = [], runs = [], busy = false, demo = null, solo = false, sel = 0, T = 0, playing = false, past = [], nud = {}, fx = [], fxs = [];
-const look = () => ({ runs, date: $('date').value, venue: $('venue').value.trim(), event: $('event').value.trim(), lyr: $('lyr').checked, fx: fxs, power: +$('fxp').value, wave: $('wv').value });
+let srcs = [], cuts = [], runs = [], busy = false, demo = null, solo = false, sel = 0, T = 0, playing = false, past = [], nud = {}, notes = {}, fx = [], fxs = [], only = null, mini = false;   /* notes: 曲名に添える備考 {曲: '（新曲）'}　only: 「このカットを再生」中のカット */
+const look = () => ({ runs, date: $('date').value, venue: $('venue').value.trim(), event: $('event').value.trim(), lyr: $('lyr').checked, fx: fxs, power: +$('fxp').value, wave: $('wv').value, notes });
 const starts = () => { let t = 0; return cuts.map(c => { const s = t; t += c.out - c.in; return s; }); }, total = () => cuts.reduce((a, c) => a + c.out - c.in, 0);
 const cutAt = t => { const st = starts(); let i = 0; while (i + 1 < cuts.length && t >= st[i + 1] - 1e-4) i++; return [i, st[i] || 0]; };
 /* いまの歌詞。手で付けた行があればそれを、なければ曲の歌詞の時間を使う */
@@ -142,24 +148,27 @@ function lyricAt(run, t) {
   if (!s.lyrics || !s.lyrics.length) return null; let sg = null; for (const x of run.segs) if (x.t <= t + 1e-3) sg = x; if (!sg || sg.off == null) return null; return pick(s.lyrics, t + sg.off + (run.nudge || 0), -1e9);
 }
 function paint() {
-  if (cuts.length && !busy) { const [i, st] = cutAt(T), c = cuts[i], S = srcs[c.s], D = total(), p = Math.min(S.n - 1, Math.max(0, Math.floor((T - st + c.in) * FPS))), k = cropOf(S.w, S.h, $('crop').checked); if (S.el.readyState >= 2) draw(T, D, (x, a, b, w, h) => x.drawImage(S.el, ...k, a, b, w, h), S.bars.subarray(p * NB, p * NB + NB), look()); if (document.activeElement !== $('seek') || playing) $('seek').value = T; $('now').textContent = mmss(T) + ' / ' + mmss(D); if (sel === i) strip(); pad?.tick(); }
+  if (cuts.length && !busy) { const [i, st] = cutAt(T), c = cuts[i], S = srcs[c.s], D = total(), p = Math.min(S.n - 1, Math.max(0, Math.floor((T - st + c.in) * FPS))), k = cropOf(S.w, S.h, $('crop').checked); if (S.el.readyState >= 2) draw(T, D, (x, a, b, w, h) => x.drawImage(S.el, ...k, a, b, w, h), S.bars.subarray(p * NB, p * NB + NB), look()); if (document.activeElement !== $('seek') || playing) $('seek').value = T; $('now').textContent = mmss(T) + ' / ' + mmss(D); if (sel === i) strip(); pad?.tick(); if (mini && $('mini')) $('mini').getContext('2d').drawImage(cv, 0, 0, $('mini').width, $('mini').height); }
   else if (!cuts.length && demo) { const b = Float32Array.from({ length: NB }, (_, i) => .25 + .6 * Math.abs(Math.sin(i * 1.7)) * (1 - i / 80)); draw(3.2, 24, (x, a, c, w, h) => x.drawImage(demo, a, c, w, h), b, { runs: PRE.slice(0, 4).map((p, i) => ({ t: i * 6, id: songs.find(s => s.title === p[0])?.id })), date: $('date').value, venue: $('venue').value || '会場名', event: $('event').value || 'イベント名', lyr: $('lyr').checked, wave: $('wv').value, sample: '歌詞はここに出ます' }); }
 }
 /* 再生。カットの終わりで次の動画に移る */
 let live = -1, wait = false;
-function pause() { playing = false; srcs.forEach(s => s.el.pause()); $('play').textContent = '再生'; }
+function pause() { playing = false; only = null; if ($('pc')) $('pc').textContent = 'このカットを再生'; srcs.forEach(s => s.el.pause()); $('play').textContent = '再生'; }
 function go(t, keep) { if (!cuts.length) return; T = Math.max(0, Math.min(total() - .01, t)); const [i, st] = cutAt(T), c = cuts[i], el = srcs[c.s].el; if (!keep) pause(); srcs.forEach(s => { if (s.el !== el) s.el.pause(); }); live = i; el.volume = Math.min(1, srcs[c.s].gain); const at = c.in + T - st; if (Math.abs(el.currentTime - at) > .02) { wait = true; el.onseeked = () => { wait = false; paint(); }; el.currentTime = at; } else { wait = false; paint(); } if (keep) el.play().catch(() => pause()); }
+/* 選んだカットだけを、頭から終わりまで流す。スマホでは、押した場所の近くに小さい画面も出す */
+function playCut(i) { if (playing && only === i) return pause(); pause(); only = i; playing = true; $('play').textContent = '止める'; $('pc').textContent = '止める'; if (matchMedia('(max-width:860px)').matches) { mini = true; $('mini').hidden = false; } go(starts()[i], true); }
 $('play').onclick = () => { if (playing) return pause(); playing = true; $('play').textContent = '止める'; go(T >= total() - .1 ? 0 : T, true); };
 $('seek').oninput = e => go(+e.target.value);
-(function loop() { if (playing && cuts[live] && !wait) { const c = cuts[live], st = starts()[live], el = srcs[c.s].el; T = Math.max(st, st + el.currentTime - c.in); if (el.currentTime >= c.out - .012 || el.ended) { if (live + 1 < cuts.length) go(st + c.out - c.in + 1e-3, true); else { pause(); T = total() - .02; } } else { const n = cuts[live + 1]; if (n && n.s !== c.s && c.out - el.currentTime < 1.2) { const e2 = srcs[n.s].el; if (Math.abs(e2.currentTime - n.in) > .05 && !e2.seeking) e2.currentTime = n.in; } } paint(); } requestAnimationFrame(loop); })();
-const lock = on => { busy = on; for (const i of ['play', 'seek', 'b5', 'f5', 'add', 'again', 'exp', 'auto', 'more', 'addf', 'q', 'fxb', 'fxc']) $(i).disabled = on || !cuts.length; $('undo').disabled = on || !past.length; $('fv').disabled = on; };
+(function loop() { if (playing && cuts[live] && !wait) { const c = cuts[live], st = starts()[live], el = srcs[c.s].el; T = Math.max(st, st + el.currentTime - c.in); if (only != null && live !== only) { only = null; if ($('pc')) $('pc').textContent = 'このカットを再生'; } if (el.currentTime >= c.out - .012 || el.ended) { if (only === live) { const e = st + c.out - c.in - .02; pause(); go(e); } else if (live + 1 < cuts.length) go(st + c.out - c.in + 1e-3, true); else { pause(); T = total() - .02; } } else { const n = cuts[live + 1]; if (n && n.s !== c.s && c.out - el.currentTime < 1.2) { const e2 = srcs[n.s].el; if (Math.abs(e2.currentTime - n.in) > .05 && !e2.seeking) e2.currentTime = n.in; } } paint(); } requestAnimationFrame(loop); })();
+const lock = on => { busy = on; for (const i of ['play', 'seek', 'b5', 'f5', 'add', 'again', 'exp', 'auto', 'more', 'addf', 'addmc', 'dup', 'q', 'fxb', 'fxc']) $(i).disabled = on || !cuts.length; $('undo').disabled = on || !past.length; $('fv').disabled = on; };
 const an = (m, p) => { $('an').hidden = false; $('anm').textContent = m; $('anp').value = p || 0; $('anp').hidden = p == null; };
 
-async function loadSrc(file, prog) {
+async function loadSrc(file, prog, old) {
   const bad = m => Error(`「${file.name}」：${m}`), inp = new MB.Input({ source: new MB.BlobSource(file), formats: MB.ALL_FORMATS }); let v, a; try { v = await inp.getPrimaryVideoTrack(); a = await inp.getPrimaryAudioTrack(); } catch { throw bad('動画として読めませんでした'); }
   if (!v) throw bad('映像が入っていません'); if (!await v.canDecode()) throw bad('このパソコンでは開けない形式です。mp4（H.264）で書き出し直すと使えます'); if (a && !await a.canDecode()) a = null;
   const dur = Math.min(await v.computeDuration(), 1800), n = Math.max(1, Math.floor(dur * FPS)), S = { file, name: file.name.replace(/\.[^.]+$/, ''), inp, v, a, dur, n, w: v.displayWidth, h: v.displayHeight, segs: [], man: {}, ly: {}, guess: null, gain: 1, feat: null, bars: new Float32Array(n * NB), loud: new Float32Array(Math.ceil(dur * 10) + 1).fill(-60), on: new Float32Array(Math.ceil(dur * 43) + 2) };
-  if (a) {
+  if (old) Object.assign(S, old.an);
+  if (a && !old) {
     const rate = a.sampleRate, pcm = new Float32Array(Math.ceil(dur * rate)); for await (const { buffer, timestamp } of guard(new MB.AudioBufferSink(a).buffers(0, dur), 20000, '音の読み込みが止まりました')) { const m = mono(buffer), o = Math.round(timestamp * rate); for (let i = Math.max(0, -o); i < m.length && o + i < pcm.length; i++) pcm[o + i] = m[i]; prog(timestamp / dur * .35); }
     const lo = await resample(pcm, rate, 11025); S.bars = await bars(await resample(pcm, rate, 22050), 22050, n); let pe = 0;
     for (let i = 0; i < S.loud.length; i++) { let e = 0, k = 0; for (let j = Math.floor(i * 1102.5); j < (i + 1) * 1102.5 && j < lo.length; j++, k++) e += lo[j] * lo[j]; S.loud[i] = 10 * Math.log10(e / Math.max(1, k) + 1e-7); }
@@ -167,11 +176,12 @@ async function loadSrc(file, prog) {
     try { S.feat = await ask({ kind: 'feat', pcm: lo }, null, [lo.buffer]); } catch (e) { S.note = e.message; }
   }
   /* 1秒ごとの小さな画。選ぶときの目印と、真っ暗・大きな手ぶれを避けるために使う */
-  S.step = dur > 600 ? 2 : 1; const cnt = Math.max(1, Math.floor(dur / S.step)); S.cols = 40; S.th = document.createElement('canvas'); S.th.width = 96 * Math.min(cnt, 40); S.th.height = 54 * Math.ceil(cnt / 40); const tc = S.th.getContext('2d'), sm = document.createElement('canvas'); sm.width = 16; sm.height = 9; const sc = sm.getContext('2d', { willReadFrequently: true }); S.lum = new Array(cnt).fill(60); S.mot = new Array(cnt).fill(0); let prev = null;
+  if (!old) S.step = dur > 600 ? 2 : 1; const cnt = Math.max(1, Math.floor(dur / S.step)); S.cols = 40; S.th = document.createElement('canvas'); S.th.width = 96 * Math.min(cnt, 40); S.th.height = 54 * Math.ceil(cnt / 40); const tc = S.th.getContext('2d'), sm = document.createElement('canvas'); sm.width = 16; sm.height = 9; const sc = sm.getContext('2d', { willReadFrequently: true }); if (!old) { S.lum = new Array(cnt).fill(60); S.mot = new Array(cnt).fill(0); } let prev = null;
   const c = cropOf(S.w, S.h, false), one = (put, i) => { const x = i % 40 * 96, y = Math.floor(i / 40) * 54; put(tc, x, y); sc.drawImage(S.th, x, y, 96, 54, 0, 0, 16, 9); const d = sc.getImageData(0, 0, 16, 9).data; let l = 0, m = 0; for (let k = 0; k < d.length; k += 4) { const y = (d[k] + d[k + 1] + d[k + 2]) / 3; l += y; if (prev) m += Math.abs(y - (prev[k] + prev[k + 1] + prev[k + 2]) / 3); } S.lum[i] = l / 144; S.mot[i] = m / 144; prev = d; prog(.45 + i / cnt * .35); };
   /* 再生用。画面の外に置き、読み込みの合図が来ない端末では少し流して起こす */
   const el = S.el = document.createElement('video'); el.playsInline = true; el.muted = true; el.preload = 'auto'; el.setAttribute('playsinline', ''); el.className = 'off'; document.body.append(el); S.url = URL.createObjectURL(file);
   await late(new Promise((r, j) => { el.onloadeddata = r; el.onerror = () => j(bad('このブラウザでは再生できない形式です。mp4（H.264）で書き出し直すと使えます')); el.src = S.url; el.load(); setTimeout(() => { if (el.readyState < 2) el.play().then(() => el.pause()).catch(() => {}); }, 1500); }), 25000, bad('動画の読み込みが止まりました。ページを開き直してもう一度お試しください').message); el.onerror = null; el.muted = false;
+  if (old) { try { tc.drawImage(await loadBlob(new Blob([old.th], { type: 'image/jpeg' })), 0, 0); } catch {} return S; }
   try { /* 区切りのコマだけを読むので速い */
     const ps = new MB.EncodedPacketSink(v), at = []; for (let k = 0; k < cnt; k++) { const q = await late(ps.getKeyPacket(Math.min(dur - .05, k * S.step + .5)), 15000, 'x'); at.push(q ? Math.max(0, q.timestamp) : 0); } const u = [...new Set(at)]; let k = 0, n = 0;
     for await (const f of guard(new MB.VideoSampleSink(v).samplesAtTimestamps(u), 12000, 'x')) { const t = u[k++]; while (n < cnt && at[n] === t) { if (f) one((x, a, b) => f.draw(x, ...c, a, b, 96, 54), n); n++; } f?.close(); }
@@ -181,17 +191,17 @@ async function loadSrc(file, prog) {
 const recog = (S, p) => { const lib = songs.filter(s => s.feat); return S.feat && lib.length ? ask({ kind: 'match', live: S.feat, songs: lib.map(s => ({ id: s.id, feat: s.feat })) }, p) : Promise.resolve([]); };
 const ends = (g, d) => g.map((s, i) => ({ ...s, end: i + 1 < g.length ? g[i + 1].t : d }));
 async function openVideos(files, more = false) {
-  files = files.filter(f => /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm|mkv)$/i.test(f.name)); if (busy || !files.length) return; pause(); $('ver').textContent = ''; $('save').hidden = $('ex').hidden = true;
-  more = more && srcs.length > 0; if (more && solo && runs.some(r => r.id)) srcs[0].segs = ends(runs.flatMap(r => r.segs.map(s => ({ t: s.t, id: r.id, off: s.off }))), srcs[0].dur); if (!more) { srcs.forEach(s => { s.el.pause(); s.el.removeAttribute('src'); s.el.remove(); URL.revokeObjectURL(s.url); }); srcs = []; cuts = []; fx = []; past = []; nud = {}; T = 0; } lock(true); const err = [], had = srcs.length;
+  files = files.filter(f => /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm|mkv)$/i.test(f.name)); if (busy || !files.length) return; pause(); $('ver').textContent = ''; $('ex').hidden = true;
+  more = more && srcs.length > 0; if (more) bake(); if (!more) { srcs.forEach(s => { s.el.pause(); s.el.removeAttribute('src'); s.el.remove(); URL.revokeObjectURL(s.url); }); srcs = []; cuts = []; fx = []; past = []; nud = {}; notes = {}; mini = false; T = 0; } lock(true); const err = [], had = srcs.length; if (!more) fresh = uid();
   files.sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name, 'ja', { numeric: true }));
   try { for (const [i, f] of files.entries()) { const say = p => an(`${files.length > 1 ? `${i + 1} / ${files.length}本目　` : ''}${f.name} を調べています　${Math.round(p * 100)}%`, (i + p) / files.length); say(0); try { const S = await loadSrc(f, say); try { S.segs = ends(await recog(S, p => say(.8 + p * .2)), S.dur); } catch (e) { S.note = e.message; } if (S.note) err.push(`「${f.name}」：${S.note}。曲名は「セットリスト」で選んでください`); S.ly = lyAll()[fkey(f)] || {}; srcs.push(S); } catch (e) { document.querySelectorAll('video.off').forEach(v => { if (!srcs.some(s => s.el === v)) v.remove(); }); err.push(e.message.startsWith('「') ? e.message : `「${f.name}」：${e.message || e}`); } } } catch (e) { err.push(String(e.message || e)); }
   const mid = srcs.map(s => { const a = [...s.loud].sort((x, y) => x - y); return a[Math.floor(a.length * .7)]; }), av = mid.reduce((a, b) => a + b, 0) / (mid.length || 1); srcs.forEach((s, i) => { s.gain = Math.max(.5, Math.min(2, Math.pow(10, (av - mid[i]) / 20))); });
   $('fvn').textContent = srcs.length ? `${srcs.length}本の動画を読み込みました` : '動画を選ぶ、またはここに置く'; $('ver').textContent = err.join('　'); $('cutS').hidden = !srcs.length; $('addf').hidden = !srcs.length;
   $('more').textContent = ''; $('more').append(new Option('カットを足す', '')); srcs.forEach((s, i) => $('more').append(new Option(s.name + ' から', i)));
-  if (srcs.length) { if (srcs.length === 1) { cuts = [{ s: 0, in: 0, out: srcs[0].dur }]; solo = true; sel = 0; sync(); told(); } else if (srcs.length > had) { auto(); } } else $('an').hidden = true;
-  lock(false); if (cuts.length) go(0); else paint();
+  if (srcs.length) { if (srcs.length === 1) { cuts = [{ s: 0, in: 0, out: srcs[0].dur }]; solo = true; sel = 0; sync(); told(); } else if (srcs.length > had) { if (had) { save0(); const [n, k] = append(x => x.c[0][0] >= had); solo = false; sel = Math.min(cuts.length - 1, n); sync(); an(`${cuts.length - n ? `${cuts.length - n}か所を、いまのカットの最後に足しました。` : '足したカットはありません。'}${k ? `ほかの動画と同じ曲の${k}か所は入れていません。入れるときは「別の動画にある同じ曲も入れる」にチェックを付けます。` : ''}全体を選び直すときは「自動でカットする」を押します。`, null); } else auto(); } } else $('an').hidden = true;
+  lock(false); if (cuts.length) go(had && srcs.length > had ? starts()[sel] : 0); else paint(); if (srcs.length) $('back').hidden = true; tidy(); auto1();
 }
-function told() { const ok = runs.filter(r => r.id).length, ng = runs.length - ok; an(ok ? `${ok}曲を判別しました。${ng ? `わからない所が${ng}つあります。「セットリスト」で曲を選んでください。` : '違っていたら、下で直せます。'}` : '登録した音源と合う曲が見つかりませんでした。「セットリスト」で曲を選んでください。', null); }
+function told() { const ok = runs.filter(r => r.id && !isMC(r.id)).length, ng = runs.filter(r => !r.id).length; an(ok ? `${ok}曲を判別しました。${ng ? `わからない所が${ng}つあります。「セットリスト」で曲を選んでください。` : '違っていたら、下で直せます。'}` : '登録した音源と合う曲が見つかりませんでした。「セットリスト」で曲を選んでください。', null); }
 
 /* ---------- 自動カット ---------- */
 const curves = new Map();
@@ -212,14 +222,28 @@ function windows(S, g, L, k = 1) {
   const a = Math.max(g.t, S.dur > 12 ? .5 : 0), b = Math.min(g.end, S.dur - (S.dur > 12 ? .5 : 0)); L = Math.min(L, b - a); if (L <= .5) return []; const sc = score(S, g.id, g.off), cs = new Float64Array(sc.length + 1); for (let i = 0; i < sc.length; i++) cs[i + 1] = cs[i] + sc[i]; const c = []; for (let t = a; t <= b - L + 1e-6; t += .25) { const i = Math.floor(t * 10), j = Math.min(sc.length, Math.floor((t + L) * 10)); c.push([(cs[j] - cs[i]) / Math.max(1, j - i), t]); } c.sort((x, y) => y[0] - x[0]);
   const out = []; for (const [v, t] of c) { if (out.some(o => Math.abs(o.raw - t) < L * .7)) continue; let s = t; const ly = byId(g.id)?.lyrics, ln = g.off != null && ly ? ly.filter(l => l.text).map(l => l.t - g.off - .25).filter(x => Math.abs(x - t) < 1.6 && x >= a).sort((x, y) => Math.abs(x - t) - Math.abs(y - t))[0] : null; s = ln != null ? ln : snap(S, t, .35); let e = snap(S, Math.min(b, s + L), .3); if (e - s < L * .7 || e > b) e = Math.min(b, s + L); out.push({ raw: t, in: Math.max(a, s), out: e, v }); if (out.length >= k) break; } return out;
 }
+/* 使える曲の一覧。「同じ曲も入れる」なら、動画ごとに別のものとして数える */
 function items() {
-  const L = []; srcs.forEach((S, s) => { const known = S.segs.filter(g => g.id && g.end - g.t >= 6); if (known.length && !S.guess) known.forEach(g => { const it = L.find(x => x.id === g.id); it ? it.c.push([s, g]) : L.push({ id: g.id, c: [[s, g]] }); }); else { const k = Math.max(1, Math.round(S.dur / 210)); for (let i = 0; i < k; i++) { const g = { t: S.dur * i / k, end: S.dur * (i + 1) / k, id: S.guess, off: null }, m = S.guess && S.man[S.guess]?.find(q => q.off != null && q.end > g.t && q.t < g.end); if (m) g.off = m.off; const it = S.guess && L.find(x => x.id === S.guess); it ? it.c.push([s, g]) : L.push({ id: S.guess, c: [[s, g]] }); } } }); return L;
+  const L = [], same = (x, s) => !$('dup').checked || x.c[0][0] === s; srcs.forEach((S, s) => { const known = S.segs.filter(g => g.id && g.end - g.t >= 6); if (known.length && !S.guess) known.forEach(g => { const it = L.find(x => x.id === g.id && same(x, s)); it ? it.c.push([s, g]) : L.push({ id: g.id, c: [[s, g]] }); }); else { const k = Math.max(1, Math.round(S.dur / 210)); for (let i = 0; i < k; i++) { const g = { t: S.dur * i / k, end: S.dur * (i + 1) / k, id: S.guess, off: null }, m = S.guess && S.man[S.guess]?.find(q => q.off != null && q.end > g.t && q.t < g.end); if (m) g.off = m.off; const it = S.guess && L.find(x => x.id === S.guess && same(x, s)); it ? it.c.push([s, g]) : L.push({ id: S.guess, c: [[s, g]] }); } } }); return L;
 }
+/* 候補の中から、長さ len のいちばんよい所 */
+function best(x, len) { let b = null; for (const [s, g] of x.c) { const w = windows(srcs[s], g, len)[0]; if (w) { const v = w.v + Math.min(0, (w.out - w.in - len) / len); if (!b || v > b.v) b = { v, s, in: w.in, out: w.out }; } } return b && { s: b.s, in: b.in, out: b.out }; }
+/* いまのカットの最後に足す。長さは、いまのカットの真ん中の長さに合わせる。返すもの: [足す前の数, 同じ曲なので入れなかった数] */
+function append(want) {
+  const n = cuts.length, l = cuts.map(c => c.out - c.in).sort((a, b) => a - b), len = n > 1 ? Math.max(5, Math.min(20, l[n >> 1])) : 15, used = new Set(runs.map(r => r.id)); let k = 0;
+  for (const x of items().filter(want)) { if (!$('dup').checked && x.id && !isMC(x.id) && used.has(x.id)) { k++; continue; } const b = best(x, len); if (b) { cuts.push(b); used.add(x.id); } } return [n, k];
+}
+$('dup').addEventListener('change', () => {
+  if (srcs.length < 2 || !cuts.length || busy) return; pause();
+  if ($('dup').checked) { const has = x => cuts.some(c => c.s === x.c[0][0] && x.c.some(([, g]) => g.t < c.out && g.end > c.in)); save0(); bake(); const [n] = append(x => !has(x)); if (cuts.length === n) { past.pop(); return void lock(false); } solo = false; sel = n; sync(); lock(false); go(starts()[n]); an(`別の動画にある同じ曲を${cuts.length - n}か所、最後に足しました。`, null); }
+  else { const st = starts(), seen = new Map(), keepC = cuts.filter((c, i) => { const e = st[i] + c.out - c.in, ids = runs.filter((r, k) => r.t < e - .05 && (runs[k + 1]?.t ?? 1e9) > st[i] + .05).map(r => r.id).filter(d => d && !isMC(d)), old = ids.length > 0 && ids.every(d => seen.has(d) && seen.get(d) !== c.s); ids.forEach(d => { if (!seen.has(d)) seen.set(d, c.s); }); return !old; }), d = cuts.length - keepC.length; if (!d) return; change(() => { cuts = keepC; sel = 0; }); an(`同じ曲の${d}か所を外しました。「元に戻す」で戻せます。`, null); }
+});
 function auto() {
+  bake();
   const want = +$('len').value; let L = items(); const max = Math.max(1, Math.floor(want / 5)); let cutN = 0; if (L.length > max) { cutN = L.length - max; const k = L.length; L = L.filter((_, i) => Math.floor(i * max / k) !== Math.floor((i - 1) * max / k) || i === 0).slice(0, max); }
   /* 曲ごとの秒数を配る。短い動画で余った分は、ほかの曲へ回す */
   const cap = L.map(x => Math.max(...x.c.map(([s, g]) => Math.min(g.end, srcs[s].dur) - g.t))), len = L.map(() => 0); let rest = want; for (let r = 0; r < 6 && rest > .2; r++) { const op = L.map((_, i) => i).filter(i => len[i] < cap[i] - .1); if (!op.length) break; const add = rest / op.length; op.forEach(i => { const d = Math.min(add, cap[i] - len[i]); len[i] += d; rest -= d; }); }
-  save0(); cuts = L.map((x, i) => { let b = null; for (const [s, g] of x.c) { const w = windows(srcs[s], g, len[i])[0]; if (w) { const v = w.v + Math.min(0, (w.out - w.in - len[i]) / len[i]); if (!b || v > b.v) b = { v, s, in: w.in, out: w.out }; } } return b && { s: b.s, in: b.in, out: b.out }; }).filter(Boolean); solo = false; sel = 0; sync(); told(); $('anm').textContent = `${cuts.length}か所を選んで、${mmss(total())}につなぎました。` + (cutN ? `長さに入りきらない${cutN}か所は外しています。` : '') + $('anm').textContent;
+  save0(); cuts = L.map((x, i) => best(x, len[i])).filter(Boolean); solo = false; sel = 0; sync(); told(); $('anm').textContent = `${cuts.length}か所を選んで、${mmss(total())}につなぎました。` + (cutN ? `長さに入りきらない${cutN}か所は外しています。` : '') + $('anm').textContent;
 }
 /* カット → 曲の並び */
 function derive() {
@@ -233,25 +257,27 @@ function sync() { runs = solo ? toRuns(srcs[0].segs, srcs[0].dur) : derive(); $(
 function toRuns(seg, dur) {
   const out = []; if (!seg.length) seg = [{ t: 0, end: dur, id: null, off: null }];
   seg.forEach((s, i) => { const L = out[out.length - 1]; if (s.id == null) { const len = s.end - s.t; if (L && (len < 15 || i === seg.length - 1 && len < 30)) { const nx = seg[i + 1], bridge = len < 4 || nx && nx.id === L.id && Math.abs(nx.off - L.segs[L.segs.length - 1].off) < .15; if (!bridge) L.segs.push({ t: s.t, off: null }); return; } if (!L && len < 15 && seg[i + 1]) return; out.push({ t: s.t, id: null, segs: [{ t: s.t, off: null }], nudge: 0 }); return; }
-    if (L && L.id === s.id) L.segs.push({ t: s.t, off: s.off }); else out.push({ t: s.t, id: s.id, segs: [{ t: s.t, off: s.off }], nudge: 0 }); });
+    if (L && L.id === s.id) L.segs.push({ t: s.t, off: s.off }); else out.push({ t: s.t, id: s.id, segs: [{ t: s.t, off: s.off }], nudge: nud[s.id] || 0 }); });
   if (out.length) out[0].t = 0; return out;
 }
 
 /* ---------- 手での調整 ---------- */
-const save0 = () => { if (cuts.length) past.push(JSON.stringify({ cuts, solo, sel, fx })); if (past.length > 60) past.shift(); $('undo').disabled = false; };
-$('undo').onclick = () => { const p = past.pop(); if (!p) return; ({ cuts, solo, sel, fx } = JSON.parse(p)); sync(); lock(false); go(T); };
-const change = (fn, at) => { save0(); fn(); solo = false; sync(); lock(false); go(at ?? starts()[sel] ?? 0); };
+const save0 = () => { if (cuts.length) past.push(JSON.stringify({ cuts, solo, sel, fx, notes })); if (past.length > 60) past.shift(); $('undo').disabled = false; };
+$('undo').onclick = () => { const p = past.pop(); if (!p) return; ({ cuts, solo, sel, fx, notes } = JSON.parse(p)); sync(); lock(false); go(T); };
+/* 1本をそのまま使っている間に手で直した曲名を、カットを変えても残す */
+const bake = () => { if (solo && runs.some(r => r.id)) srcs[0].segs = ends(runs.flatMap(r => r.segs.map(s => ({ t: s.t, id: r.id, off: s.off }))), srcs[0].dur); };
+const change = (fn, at) => { save0(); bake(); fn(); solo = false; sync(); lock(false); go(at ?? starts()[sel] ?? 0); };
 function thumb(S, t, x, dx, dy, dw, dh) { const k = Math.max(0, Math.min(S.lum.length - 1, Math.floor(t / S.step))); x.drawImage(S.th, k % 40 * 96, Math.floor(k / 40) * 54, 96, 54, dx, dy, dw, dh); }
 const btn = (t, fn, o = {}) => { const b = document.createElement('button'); b.textContent = t; b.onclick = e => { e.stopPropagation(); fn(); }; Object.assign(b, o); return b; };
 function cutList() {
-  const B = $('cuts'); B.textContent = ''; $('tot').textContent = `全部で ${mmss(total())}`; if (sel >= cuts.length) sel = cuts.length - 1; const st = starts();
+  $('dupl').hidden = srcs.length < 2; const B = $('cuts'); B.textContent = ''; $('tot').textContent = `全部で ${mmss(total())}`; if (sel >= cuts.length) sel = cuts.length - 1; const st = starts();
   cuts.forEach((c, i) => {
     const S = srcs[c.s], d = document.createElement('div'); d.className = 'cut' + (i === sel ? ' on' : ''); const h = document.createElement('div'); h.className = 'ch'; const cv2 = document.createElement('canvas'); cv2.width = 96; cv2.height = 54; thumb(S, (c.in + c.out) / 2, cv2.getContext('2d'), 0, 0, 96, 54);
     const m = document.createElement('div'), b = document.createElement('b'), p = document.createElement('small'), r = [...runs].reverse().find(r => r.t <= st[i] + .05); b.textContent = `${i + 1}. ${byId(r?.id)?.title || '曲名なし'}`; p.textContent = `${S.name}　${(c.out - c.in).toFixed(1)}秒`; m.append(b, p);
     const o = document.createElement('div'); o.className = 'ops'; o.append(btn('上へ', () => change(() => { [cuts[i - 1], cuts[i]] = [cuts[i], cuts[i - 1]]; sel = i - 1; }), { disabled: !i }), btn('下へ', () => change(() => { [cuts[i + 1], cuts[i]] = [cuts[i], cuts[i + 1]]; sel = i + 1; }), { disabled: i === cuts.length - 1 }), btn('消す', () => change(() => { cuts.splice(i, 1); sel = Math.max(0, i - 1); }), { disabled: cuts.length < 2 })); h.append(cv2, m, o); h.onclick = () => { sel = i; cutList(); go(starts()[i]); }; d.append(h);
     if (i === sel) {
       const s = document.createElement('canvas'); s.id = 'strip'; s.tabIndex = 0; s.setAttribute('aria-label', '使う範囲。端をドラッグして長さを、中をドラッグして場所を変えられます'); d.append(s); grab(s, i); const w = document.createElement('div'); w.className = 'row tr'; const num = (lb, k) => { const l = document.createElement('label'), n = document.createElement('input'); l.textContent = lb; n.value = mmss(c[k]); n.id = 'c-' + k; n.onchange = () => { const v = parseT(n.value), q = { ...c, [k]: v }; if (isNaN(v) || q.in < 0 || q.out > S.dur + .01 || q.out - q.in < .5) return void (n.value = mmss(c[k])); change(() => { c[k] = v; }, k === 'out' ? starts()[i] + c.out - c.in - 1 : undefined); }; l.append(n); return l; };
-      w.append(num('始まり', 'in'), num('終わり', 'out'), btn('ほかの見どころ', () => alt(i)), btn('再生位置で分ける', () => { const q = T - starts()[i] + c.in; if (T < starts()[i] || q - c.in < .5 || c.out - q < .5) return void ($('cm').textContent = '分けたい位置まで動画を進めてから押してください。'); $('cm').textContent = ''; change(() => { cuts.splice(i + 1, 0, { ...c, in: q }); c.out = q; sel = i + 1; }); })); d.append(w);
+      const pc = btn('このカットを再生', () => playCut(i), { id: 'pc', className: 'go' }), mv = document.createElement('canvas'); mv.id = 'mini'; mv.width = 432; mv.height = Math.round(432 * H / W); mv.hidden = !mini; if (mini) mv.getContext('2d').drawImage(cv, 0, 0, mv.width, mv.height); d.append(mv); w.append(pc, num('始まり', 'in'), num('終わり', 'out'), btn('ほかの見どころ', () => alt(i)), btn('再生位置で分ける', () => { const q = T - starts()[i] + c.in; if (T < starts()[i] || q - c.in < .5 || c.out - q < .5) return void ($('cm').textContent = '分けたい位置まで動画を進めてから押してください。'); $('cm').textContent = ''; change(() => { cuts.splice(i + 1, 0, { ...c, in: q }); c.out = q; sel = i + 1; }); })); d.append(w);
     } B.append(d);
   }); strip();
 }
@@ -264,8 +290,8 @@ function strip() {
   const st = starts()[sel], p = T - st + c.in; if (p >= c.in - .05 && p <= c.out + .05) { x.fillStyle = '#fff'; x.fillRect(X(p) - 1, 0, 2, H0); }
 }
 function grab(s, i) {
-  s.onpointerdown = e => { e.preventDefault(); s.focus(); pause(); const c = cuts[i], S = srcs[c.s], R = s.getBoundingClientRect(), W0 = R.width, k = (view.b - view.a) / W0, x = e.clientX - R.left, a = (c.in - view.a) / k, b = (c.out - view.a) / k, m = Math.abs(x - a) < 20 && Math.abs(x - a) <= Math.abs(x - b) ? 'in' : Math.abs(x - b) < 20 ? 'out' : x > a && x < b ? 'mid' : 'out0', o = { ...c }; let moved = false; view.hold = true; s.setPointerCapture(e.pointerId); const len = o.out - o.in, before = JSON.stringify({ cuts, solo, sel, fx });
-    s.onpointermove = v => { const d = (v.clientX - e.clientX) * k; if (!moved && Math.abs(v.clientX - e.clientX) < 3) return; moved = true; if (m === 'in') c.in = Math.max(0, Math.min(o.out - .5, o.in + d)); else if (m === 'out') c.out = Math.min(S.dur, Math.max(o.in + .5, o.out + d)); else { c.in = Math.max(0, Math.min(S.dur - len, o.in + d)); c.out = c.in + len; } solo = false; const q = m === 'out' ? c.out - .05 : c.in; if (!S.el.seeking) S.el.currentTime = q; T = starts()[i] + (m === 'out' ? c.out - c.in - .05 : 0); S.el.onseeked = paint; strip(); $('tot').textContent = `全部で ${mmss(total())}`; };
+  s.onpointerdown = e => { e.preventDefault(); s.focus(); pause(); const c = cuts[i], S = srcs[c.s], R = s.getBoundingClientRect(), W0 = R.width, k = (view.b - view.a) / W0, x = e.clientX - R.left, a = (c.in - view.a) / k, b = (c.out - view.a) / k, m = Math.abs(x - a) < 20 && Math.abs(x - a) <= Math.abs(x - b) ? 'in' : Math.abs(x - b) < 20 ? 'out' : x > a && x < b ? 'mid' : 'out0', o = { ...c }; let moved = false; view.hold = true; s.setPointerCapture(e.pointerId); const len = o.out - o.in, before = JSON.stringify({ cuts, solo, sel, fx, notes });
+    s.onpointermove = v => { const d = (v.clientX - e.clientX) * k; if (!moved && Math.abs(v.clientX - e.clientX) < 3) return; moved = true; if (m === 'in') c.in = Math.max(0, Math.min(o.out - .5, o.in + d)); else if (m === 'out') c.out = Math.min(S.dur, Math.max(o.in + .5, o.out + d)); else { c.in = Math.max(0, Math.min(S.dur - len, o.in + d)); c.out = c.in + len; } if (solo) { bake(); solo = false; } const q = m === 'out' ? c.out - .05 : c.in; if (!S.el.seeking) S.el.currentTime = q; T = starts()[i] + (m === 'out' ? c.out - c.in - .05 : 0); S.el.onseeked = paint; strip(); $('tot').textContent = `全部で ${mmss(total())}`; };
     s.onpointerup = s.onpointercancel = v => { s.onpointermove = s.onpointerup = null; if (moved) { past.push(before); view = null; const t = m === 'out' ? starts()[i] + c.out - c.in - .05 : starts()[i]; sync(); lock(false); go(t); } else { view.hold = false; const q = view.a + x * k; if (q >= c.in && q <= c.out) go(starts()[i] + q - c.in); } }; };
   s.onkeydown = e => { const d = { ArrowLeft: -.1, ArrowRight: .1 }[e.key]; if (!d) return; e.preventDefault(); const c = cuts[i], S = srcs[c.s], q = e.shiftKey ? 'out' : 'in', v = c[q] + d; if (v < 0 || v > S.dur || (q === 'in' ? c.out - v : v - c.in) < .5) return; change(() => { c[q] = v; }); $('strip')?.focus(); };
 }
@@ -308,11 +334,19 @@ $('fxb').onclick = fxAuto; $('fxc').onclick = () => { save0(); fx = []; fxList()
 /* ---------- セットリスト ---------- */
 /* 曲を選んだら、その曲の音源と動画を照らし合わせて、歌詞の位置まで合わせる */
 /* 曲名を自由に入れる欄。入れた曲は「曲の登録」の「そのほか」に残り、次からは一覧で選べる */
-function nameBox(r, own) {
+function nameBox(r, own, mc = own?.mc) {
   const w = document.createElement('div'), n = document.createElement('input'), ok = async () => {
-    const v = n.value.trim(); if (!v || own && v === own.title) return; const k = key(v), same = songs.find(x => x !== own && (x.title === v || k && key(x.title) === k)); if (same) return choose(r, same.id);
+    const v = n.value.trim(); if (!v || own && v === own.title) return; if (mc) { const id = '~' + v; if (own && notes[own.id]) notes[id] ??= notes[own.id]; return choose(r, id); } const k = key(v), same = songs.find(x => x !== own && (x.title === v || k && key(x.title) === k)); if (same) return choose(r, same.id);
     if (own) { own.title = v; await store(own).catch(() => {}); } else { const m = { id: uid(), title: v, jacket: null, lyrics: [], text: '' }; await face(m); songs.push(m); await store(m).catch(() => {}); await choose(r, m.id); } sortSongs(); grid(); list(); cutList(); await fonts(); paint();
-  }; w.className = 'nm'; n.value = own?.title || ''; n.placeholder = '曲名を入力'; n.maxLength = 60; n.setAttribute('aria-label', '曲名を入力'); n.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } }; w.append(n, btn(own ? '直す' : '決定', ok)); return w;
+  }; w.className = 'nm'; n.value = own?.title || ''; n.placeholder = mc ? '表示する文字' : '曲名を入力'; n.maxLength = 60; n.setAttribute('aria-label', n.placeholder); n.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } }; w.append(n, btn(own ? '直す' : '決定', ok)); return w;
+}
+/* 曲名の横に出す備考。（新曲）など。選ぶか、自由に入れる */
+const NOTES = ['（新曲）', '（カバー）', '（初披露）'];
+function noteBox(r) {
+  const w = document.createElement('div'), l = document.createElement('label'), s = document.createElement('select'), n = document.createElement('input'), v = notes[r.id] || '', free = v && !NOTES.includes(v); w.className = 'adj nt'; l.textContent = '備考 ';
+  const set = x => { x = x.trim(); if (x && !/^[（(【\[「]/.test(x)) x = `（${x}）`; if (x === (notes[r.id] || '')) return; save0(); notes = { ...notes }; if (x) notes[r.id] = x; else delete notes[r.id]; list(); lock(false); fonts(); paint(); };
+  s.append(new Option('なし', ''), ...NOTES.map(x => new Option(x, x)), new Option('自分で入力する', '+')); s.value = free ? '+' : v; n.value = free ? v.replace(/^（(.*)）$/, '$1') : ''; n.hidden = !free; n.placeholder = '例：最新曲'; n.maxLength = 20; n.setAttribute('aria-label', '備考を入力');
+  s.onchange = () => { if (s.value !== '+') return set(s.value); n.hidden = false; n.focus(); }; n.onchange = () => set(n.value); n.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); n.blur(); } }; l.append(s); w.append(l, n); return w;
 }
 async function choose(r, id) {
   const [ci] = cutAt(r.t + .01), S = srcs[cuts[ci].s], s = byId(id); if (s && s.feat && S.feat && !S.man[id] && !S.segs.some(g => g.id === id)) { $('rn').hidden = false; $('rn').textContent = `「${s.title}」の歌詞の位置を探しています`; try { S.man[id] = ends(await ask({ kind: 'match', live: S.feat, songs: [{ id, feat: s.feat }] }), S.dur).filter(g => g.id); } catch {} if (!S.man[id]?.length) delete S.man[id]; }
@@ -323,11 +357,11 @@ function list() {
   const B = $('runs'); B.textContent = ''; pad = null; document.body.classList.remove('lyon'); $('rn').hidden = runs.length > 0; if (!runs.length) $('rn').textContent = '動画を選ぶと、ここに曲が並びます。';
   runs.forEach((r, i) => {
     const d = document.createElement('div'); d.className = 'run'; const t = document.createElement('input'); t.value = mmss(r.t); t.disabled = !i || !solo; t.setAttribute('aria-label', `${i + 1}曲目の始まり`); t.onchange = () => { const v = parseT(t.value); if (isNaN(v) || v <= runs[i - 1].t || runs[i + 1] && v >= runs[i + 1].t || v >= total()) return void (t.value = mmss(r.t)); r.t = v; r.segs = r.segs.filter((s, k) => k === r.segs.length - 1 || r.segs[k + 1].t > v); if (r.segs[0].t > v || r.segs.length === 1) r.segs[0].t = v; list(); go(v); };
-    const s = document.createElement('select'); s.setAttribute('aria-label', `${i + 1}曲目`); s.append(new Option('曲名を選んでください', ''), new Option('曲名を自分で入力する', '+')); let gp = null; songs.forEach(o => { if (!gp || gp.label !== albumOf(o)) { gp = document.createElement('optgroup'); gp.label = albumOf(o); s.append(gp); } gp.append(new Option(o.title, o.id)); }); s.value = r.id || ''; s.onchange = () => { if (s.value !== '+') return choose(r, s.value || null); s.value = r.id || ''; d.querySelector('.nm')?.remove(); d.querySelector('.jkb, .adj').before(nameBox(r, null)); d.querySelector('.nm input').focus(); d.querySelector('.nm input').select(); };
+    const s = document.createElement('select'); s.setAttribute('aria-label', `${i + 1}曲目`); s.append(new Option('曲名を選んでください', ''), new Option('曲名を自分で入力する', '+')); { const q = document.createElement('optgroup'); q.label = 'MC・曲以外'; [...new Set([...MCS, ...(isMC(r.id) ? [r.id.slice(1)] : [])])].forEach(x => q.append(new Option(x, '~' + x))); q.append(new Option('MC・曲以外を自分で入力する', '~')); s.append(q); } let gp = null; songs.forEach(o => { if (!gp || gp.label !== albumOf(o)) { gp = document.createElement('optgroup'); gp.label = albumOf(o); s.append(gp); } gp.append(new Option(o.title, o.id)); }); s.value = r.id || ''; s.onchange = () => { const mc = s.value === '~'; if (s.value !== '+' && !mc) return choose(r, s.value || null); s.value = r.id || ''; d.querySelector('.nm')?.remove(); d.querySelector('.jkb, .adj').before(nameBox(r, null, mc)); d.querySelector('.nm input').focus(); d.querySelector('.nm input').select(); };
     const x = document.createElement('button'); x.textContent = '消す'; x.disabled = runs.length < 2; x.hidden = !solo; x.onclick = () => { runs.splice(i, 1); runs[0].t = 0; list(); paint(); }; d.append(t, s, x); { const m = byId(r.id); if (m && rank(m) === 999) d.append(nameBox(r, m)); }
-    const o = byId(r.id), a = document.createElement('div'); a.className = 'adj'; if (o?.face) { const j = btn('', () => { jkS = o; $('fj').click(); }), c = document.createElement('canvas'), z = document.createElement('small'); j.className = 'jkb'; j.title = `「${o.title}」のジャケットを変える`; j.setAttribute('aria-label', j.title); c.width = c.height = 104; c.getContext('2d').drawImage(o.face, 0, 0, 104, 104); z.textContent = '変える'; j.append(c, z); d.append(j); } const S = cuts.length ? srcs[cuts[cutAt(r.t + .01)[0]].s] : null, man = o && S?.ly[o.id]?.length;
-    if (!o) a.textContent = '曲を選ぶと、歌詞も入ります'; else if (man) a.textContent = '歌詞は手で付けたものを使っています'; else if (o.lyrics?.some(l => l.text) && r.segs.some(q => q.off != null)) { const m = document.createElement('span'), upd = () => m.textContent = r.nudge ? `歌詞を${Math.abs(r.nudge).toFixed(1)}秒${r.nudge > 0 ? '早く' : '遅く'}` : '歌詞は自動で合わせています', mv = k => () => { r.nudge = nud[r.id] = Math.round((r.nudge + k) * 10) / 10; upd(); paint(); }; upd(); a.append(m, btn('早く', mv(.1)), btn('遅く', mv(-.1))); }
-    else a.textContent = o.text ? o.lyrics?.some(l => l.text) ? '歌っている位置が見つからないので、手で付けます' : '歌詞の時間がまだないので、手で付けます' : '歌詞は未登録です'; d.append(a);
+    const o = byId(r.id), a = document.createElement('div'); a.className = 'adj'; if (o?.face && !o.mc) { const j = btn('', () => { jkS = o; $('fj').click(); }), c = document.createElement('canvas'), z = document.createElement('small'); j.className = 'jkb'; j.title = `「${o.title}」のジャケットを変える`; j.setAttribute('aria-label', j.title); c.width = c.height = 104; c.getContext('2d').drawImage(o.face, 0, 0, 104, 104); z.textContent = '変える'; j.append(c, z); d.append(j); } const S = cuts.length ? srcs[cuts[cutAt(r.t + .01)[0]].s] : null, man = o && S?.ly[o.id]?.length;
+    if (!o) a.textContent = '曲を選ぶと、歌詞も入ります'; else if (o.mc) a.textContent = '曲数には数えません。番号の代わりにハートが付きます'; else if (man) a.textContent = '歌詞は手で付けたものを使っています'; else if (o.lyrics?.some(l => l.text) && r.segs.some(q => q.off != null)) { const m = document.createElement('span'), upd = () => m.textContent = r.nudge ? `歌詞を${Math.abs(r.nudge).toFixed(1)}秒${r.nudge > 0 ? '早く' : '遅く'}` : '歌詞は自動で合わせています', mv = k => () => { r.nudge = nud[r.id] = Math.round((r.nudge + k) * 10) / 10; upd(); paint(); }; upd(); a.append(m, btn('早く', mv(.1)), btn('遅く', mv(-.1))); }
+    else a.textContent = o.text ? o.lyrics?.some(l => l.text) ? '歌っている位置が見つからないので、手で付けます' : '歌詞の時間がまだないので、手で付けます' : '歌詞は未登録です'; d.append(a); if (o) d.append(noteBox(r));
     if (o && o.text && S) d.append(lyPanel(o, r, a));
     B.append(d);
   });
@@ -358,7 +392,8 @@ const skip = d => { if (cuts.length && !busy) go(T + d, playing); };
 $('b5').onclick = () => skip(-5); $('f5').onclick = () => skip(5);
 /* スペース=次の行（歌詞の欄を開いているとき）または再生、左右キー=5秒 */
 addEventListener('keydown', e => { if ($('make').hidden || $('dl').open || !cuts.length || busy || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.id === 'strip') return; if (e.code === 'Space') { if (!pad && e.target.tagName !== 'BODY') return; e.preventDefault(); if (e.repeat) return; if (e.target.tagName !== 'BODY') e.target.blur(); if (pad && playing) pad.tap(); else $('play').click(); } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); skip(e.key === 'ArrowLeft' ? -5 : 5); } });
-$('add').onclick = () => { const t = T; if (!solo) { const [i, st] = cutAt(t), c = cuts[i], q = t - st + c.in; if (q - c.in < .5 || c.out - q < .5) return void ($('rn').hidden = false, $('rn').textContent = '曲の境目にしたい位置まで動画を進めてから押してください。'); change(() => { cuts.splice(i + 1, 0, { ...c, in: q, song: null }); c.out = q; sel = i + 1; }); return; } if (t < .5 || runs.some(r => Math.abs(r.t - t) < .5)) return void ($('rn').hidden = false, $('rn').textContent = '曲の境目にしたい位置まで動画を進めてから押してください。'); const i = runs.filter(r => r.t < t).length; runs.splice(i, 0, { t, id: null, segs: [{ t, off: null }], nudge: 0 }); list(); paint(); };
+$('add').onclick = () => split(null); $('addmc').onclick = () => split('~MC');
+function split(id) { const t = T; if (!solo) { const [i, st] = cutAt(t), c = cuts[i], q = t - st + c.in; if (q - c.in < .5 || c.out - q < .5) return void ($('rn').hidden = false, $('rn').textContent = '区切りたい位置まで動画を進めてから押してください。'); change(() => { cuts.splice(i + 1, 0, { ...c, in: q, song: id }); c.out = q; sel = i + 1; }); return; } if (t < .5 || runs.some(r => Math.abs(r.t - t) < .5)) return void ($('rn').hidden = false, $('rn').textContent = '区切りたい位置まで動画を進めてから押してください。'); const i = runs.filter(r => r.t < t).length; runs.splice(i, 0, { t, id, segs: [{ t, off: null }], nudge: 0 }); list(); cutList(); paint(); }
 $('again').onclick = async () => { pause(); lock(true); try { for (const [i, S] of srcs.entries()) { S.segs = ends(await recog(S, p => an('曲を判別しています', (i + p) / srcs.length)), S.dur); S.man = {}; S.guess = null; } cuts.forEach(c => delete c.song); sync(); told(); } catch (e) { $('ver').textContent = e.message; } lock(false); paint(); };
 $('fv').onchange = e => { const f = [...e.target.files]; e.target.value = ''; openVideos(f); }; $('addf').onclick = () => $('fv2').click(); $('fv2').onchange = e => { const f = [...e.target.files]; e.target.value = ''; openVideos(f, true); };
 const drop = (el, fn) => { el.ondragover = e => { e.preventDefault(); el.classList.add('on'); }; el.ondragleave = () => el.classList.remove('on'); el.ondrop = e => { e.preventDefault(); el.classList.remove('on'); fn([...e.dataTransfer.files]); }; };
@@ -366,7 +401,7 @@ drop($('dv'), f => openVideos(f));
 
 /* ---------- 書き出し ---------- */
 let stop = false, result = null;
-$('stop').onclick = () => stop = true;
+$('stop').onclick = () => { stop = true; $('stop').disabled = true; };
 /* つないだ音。境目は0.04秒重ねてなめらかにし、動画ごとの音量差もそろえる */
 async function mix(D) {
   const R = 48000, X = .02, c = new OfflineAudioContext(2, Math.ceil(D * R), R), st = starts();
@@ -374,31 +409,188 @@ async function mix(D) {
     const s = c.createBufferSource(), g = c.createGain(), t = st[i] - (k.in - a), e = st[i] + k.out - k.in, G = srcs.length > 1 ? S.gain : 1; s.buffer = buf; s.connect(g); g.connect(c.destination); const f = i ? st[i] - X : 0; g.gain.setValueAtTime(0, 0); g.gain.setValueAtTime(0, Math.max(0, f)); g.gain.linearRampToValueAtTime(G, f + 2 * X); const last = i === cuts.length - 1, w = last ? .5 : 2 * X, z = last ? e : e + X; g.gain.setValueAtTime(G, Math.max(f + 2 * X, z - w)); g.gain.linearRampToValueAtTime(0, z); s.start(Math.max(0, t), Math.max(0, -t)); if (stop) throw Error('stop'); }
   const o = await c.startRendering(); let p = 0; for (let q = 0; q < 2; q++) for (const v of o.getChannelData(q)) p = Math.max(p, Math.abs(v)); if (p > .97) for (let q = 0; q < 2; q++) { const d = o.getChannelData(q); for (let i = 0; i < d.length; i++) d[i] *= .97 / p; } return o;
 }
-$('exp').onclick = async () => {
-  if (runs.some(r => !byId(r.id))) return void ($('eer').textContent = '曲名が決まっていない所があります。「セットリスト」で曲を選んでください。');
-  pause(); lock(true); stop = false; result = null; $('eer').textContent = ''; $('save').hidden = true; $('exp').hidden = true; $('stop').hidden = false; $('ex').hidden = false; $('exp2').value = 0; $('exm').textContent = '音をつないでいます'; let out; const t0 = performance.now(), st = look();
+try { history.scrollRestoration = 'manual'; } catch {} // 読み直したら先頭から（「続きから再開する」が見えるように）
+/* バージョン（番号, 更新日）。直したら両方を変える。題名の横に出る */
+const VER = ['2.1', '2026/12/31'];
+{ const v = document.createElement('small'); v.id = 'verno'; v.textContent = `v${VER[0]}（${VER[1]} 更新）`; document.querySelector('header h1').append(v); }
+/* 新しい版の確認。同じ場所に version.json があるときだけ動く（公開ページ用）。
+   開いた直後でまだ何もさわっていなければ、自動で切り替える。それ以外は「更新する」ボタンを出して、本人に任せる */
+let touched = false; for (const e of ['pointerdown', 'keydown', 'drop']) addEventListener(e, () => { touched = true; }, { once: true, capture: true });
+const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+async function refresh(v) {
+  $('upb').disabled = true; if (srcs.length) await auto1(true); const f = [location.href.split('#')[0], ...performance.getEntriesByType('resource').map(r => r.name).filter(u => u.startsWith(location.origin) && /\.(js|json)(\?|$)/.test(u) && !/version\.json/.test(u))];
+  await late(Promise.all([...new Set(f)].map(u => fetch(u, { cache: 'reload' }).then(r => r.arrayBuffer()).catch(() => {}))), 15000, 'x').catch(() => {}); try { sessionStorage.setItem(PK + '-up', v); } catch {} location.reload();
+}
+async function newVer(first) {
+  if (!/^http/.test(location.protocol) || !$('up').hidden) return; let v; try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return; v = (await r.json()).ver; } catch { return; } if (!v || !newer(v, VER[0])) return;
+  let did = null; try { did = sessionStorage.getItem(PK + '-up'); } catch {} if (first && !touched && !busy && !srcs.length && did !== v) return refresh(v);
+  $('up').hidden = false; $('upm').textContent = `新しい版（v${v}）があります。${srcs.length ? '更新した後、同じ動画を選ぶと続きから編集できます。' : ''}`; $('upb').onclick = () => { if (busy) return void ($('upm').textContent = '書き出しや読み込みが終わってから押してください。'); refresh(v); };
+}
+setInterval(() => newVer(), 600000); document.addEventListener('visibilitychange', () => { if (!document.hidden) newVer(); });
+/* 書き出した動画は、メモリにためずに端末へ少しずつ書き込む。
+   file: ブラウザの保管場所のファイル　parts: 小分けにして保管庫へ（ファイルが使えないとき）　mem: どちらも使えないときだけメモリ */
+const PK = 'gc-digest', PH = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1;
+const put1 = (k, v) => dbh ? tx('meta', 'readwrite', s => s.put(v, k)) : Promise.reject(Error('x')), get1 = k => tx('meta', 'readonly', s => s.get(k)), del1 = k => tx('meta', 'readwrite', s => s.delete(k)).catch(() => {});
+async function pen(way) {
+  const id = uid();
+  if (way === 'file') {
+    const name = `${PK}-${id}.mp4`, w = await spawn(); let dead = null; w.pen = () => { dead = Error('書き込みが止まりました'); }; const say = (m, tr = []) => dead ? Promise.reject(dead) : late(new Promise((ok, no) => { jobs.set(++jn, { ok, no }); w.postMessage({ job: jn, ...m }, tr); }), 40000, '書き込みが止まりました');
+    const kill = async () => { w.terminate(); try { await (await navigator.storage.getDirectory()).removeEntry(name); } catch {} };
+    try { await say({ kind: 'fopen', name }); } catch (e) { await kill(); throw e; }
+    return { way, write: (pos, d) => { const b = d.slice(); return say({ kind: 'fw', pos, buf: b.buffer }, [b.buffer]); }, close: async () => { await say({ kind: 'fclose' }); w.terminate(); const ref = { way, name }; return { ref, file: await openOut(ref) }; }, kill };
+  }
+  const P = []; let end = 0; const key = n => `part:${id}:${n}`, add = async d => { const n = P.length; await put1(key(n), new Blob([d])); P.push({ a: end, b: end + d.length, k: key(n) }); end += d.length; };
+  return { way, write: async (pos, d) => {
+    if (pos > end) await add(new Uint8Array(pos - end)); if (pos < end) for (const p of P) { const a = Math.max(pos, p.a), b = Math.min(pos + d.length, p.b); if (b <= a) continue; const o = new Uint8Array(await (await get1(p.k)).arrayBuffer()); o.set(d.subarray(a - pos, b - pos), a - p.a); await put1(p.k, new Blob([o])); }
+    if (pos + d.length > end) await add(d.slice(end - pos)); },
+  close: async () => { const ref = { way, keys: P.map(p => p.k) }; return { ref, file: await openOut(ref) }; }, kill: async () => { for (const p of P) await del1(p.k); } };
+}
+async function openOut(ref) {
+  if (ref.way === 'file') { const f = await (await (await navigator.storage.getDirectory()).getFileHandle(ref.name)).getFile(); if (!f.size) throw Error('x'); return f; }
+  const b = []; for (const k of ref.keys) { const x = await get1(k); if (!x) throw Error('x'); b.push(x); } return new Blob(b, { type: 'video/mp4' });
+}
+/* 使っていない書きかけ・前の動画を片づける */
+async function tidy(old) {
+  const keep = kept?.ref; try { const d = await navigator.storage.getDirectory(); for await (const n of d.keys()) if (n.startsWith(PK + '-') && n !== keep?.name && (!old || n === old.name)) await d.removeEntry(n).catch(() => {}); } catch {}
+  try { const ks = await tx('meta', 'readonly', s => s.getAllKeys()) || [], use = new Set(srcs.map(s => 'an:' + fkey(s.file))); (job?.files || []).forEach(f => use.add('an:' + f.key)); for (const k of ks) if (typeof k === 'string' && (k.startsWith('part:') && !keep?.keys?.includes(k) || k.startsWith('an:') && !use.has(k))) await del1(k); } catch {}
+}
+let kept = null, fail = null;   /* kept: 書き出し済みの動画 {ref, name, size, at, note, sig} */
+
+/* だめだったときに、順に試す設定。k=大きさ rate=画質 hw=変換の方法 el=映像の読み方を変える */
+const plans = q => {
+  const s = (W * 2 / 3) % 2 < 1e-6 && (H * 2 / 3) % 2 < 1e-6 ? 2 / 3 : 1, L = q === 'max' ? [{ k: 2, rate: 45e6 }, { k: 2, rate: 30e6 }, { k: 1, rate: 20e6 }] : q === 'std' ? [] : [{ k: 1, rate: 20e6 }];
+  return [...L, { k: 1, rate: 8e6 }, { k: 1, rate: 8e6, hw: 'prefer-software' }, { k: s, rate: 5e6 }, { k: s, rate: 5e6, hw: 'prefer-software', el: true }];
+};
+const RK = PK + '-run', shown = () => document.hidden ? new Promise(r => document.addEventListener('visibilitychange', function f() { if (!document.hidden) { document.removeEventListener('visibilitychange', f); r(); } })) : Promise.resolve();
+const px = k => `${Math.round(W * k)}×${Math.round(H * k)}`;
+/* 再生用の映像を休ませて、書き出しに力を回す。終わったら戻す */
+const park = () => srcs.forEach(s => { s.el.onseeked = null; s.el.removeAttribute('src'); s.el.load(); });
+const unpark = () => Promise.all(srcs.map(s => s.el.src && s.el.getAttribute('src') && s.el.readyState >= 2 && !s.el.error ? 0 : late(new Promise(r => { s.el.onloadeddata = r; s.el.onerror = r; s.el.src = s.url; s.el.load(); setTimeout(() => { if (s.el.readyState < 2) { s.el.muted = true; s.el.play().then(() => s.el.pause()).catch(() => {}).finally(() => { s.el.muted = false; }); } }, 1500); }), 12000, 'x').catch(() => {})));
+const renew = async () => { for (const S of srcs) { try { S.inp.dispose?.(); } catch {} S.inp = new MB.Input({ source: new MB.BlobSource(S.file), formats: MB.ALL_FORMATS }); S.v = await S.inp.getPrimaryVideoTrack(); S.a = S.a ? await S.inp.getPrimaryAudioTrack() : null; } };
+/* コマを順に取り出す。el のときは再生用の映像を1コマずつ動かす（遅いが、読めない端末でも動く） */
+async function* frames(S, times, P) {
+  if (!P.el) { yield* guard(new MB.VideoSampleSink(S.v, P.hw ? { hardwareAcceleration: P.hw } : undefined).samplesAtTimestamps(times), 30000, '動画の映像を読めなくなりました'); return; }
+  const el = S.el; for (const t of times) { if (Math.abs(el.currentTime - t) > .001) await late(new Promise(r => { el.onseeked = r; el.currentTime = t; }), 15000, '動画の映像を読めなくなりました'); yield { draw: (x, ...a) => x.drawImage(el, ...a), close() {} }; }
+}
+async function make(P, way, say) {
+  const D = total(), N = Math.floor(D * FPS + 1e-6), crop = $('crop').checked, st = look(), t0 = performance.now(); let out, disk = null;
   try {
-    let [k, rate] = { max: [2, 45e6], high: [1, 20e6], std: [1, 8e6] }[$('q').value] || [1, 20e6]; if (!await MB.canEncodeVideo('avc', { width: W * k, height: H * k, bitrate: rate })) { if (k > 1 && await MB.canEncodeVideo('avc', { width: W, height: H, bitrate: 20e6 })) { k = 1; rate = 20e6; $('eer').textContent = 'このパソコンでは4Kで書き出せないため、高画質（1080×1350）で書き出します。'; } else rate = 8e6; } await scale(k);
-    const D = total(), N = Math.floor(D * FPS + 1e-6), crop = $('crop').checked, S0 = srcs[cuts[0].s], whole = cuts.length === 1 && cuts[0].in === 0 && cuts[0].out >= S0.dur - .001; out = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new MB.BufferTarget() });
-    const vs = new MB.CanvasSource(cv, { codec: 'avc', bitrate: rate, keyFrameInterval: 2, latencyMode: 'quality' }); out.addVideoTrack(vs, { frameRate: FPS }); let sound = async () => {};
-    if (whole && S0.a?.codec === 'aac') { /* 1本をそのまま使うときは、音も元のまま写す */ const as = new MB.EncodedAudioPacketSource('aac'); out.addAudioTrack(as); const cfg = await S0.a.getDecoderConfig(), it = new MB.EncodedPacketSink(S0.a).packets(); let pk = await it.next(), first = true; sound = async u => { while (!pk.done) { const x = pk.value; if (x.timestamp > u) return; if (x.timestamp >= 0 && x.timestamp < D) { await as.add(x, first ? { decoderConfig: cfg } : undefined); first = false; } pk = await it.next(); } }; }
-    else if (cuts.some(c => srcs[c.s].a)) { const m = await mix(D), codec = await MB.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 256000 }) ? 'aac' : 'opus', as = new MB.AudioBufferSource({ codec, bitrate: 256000 }); out.addAudioTrack(as); let p = 0; sound = async u => { while (p < m.length && p / 48000 <= u) { const n = Math.min(24000, m.length - p), b = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: 48000 }); for (let q = 0; q < 2; q++) b.copyToChannel(m.getChannelData(q).subarray(p, p + n), q); await as.add(b); p += n; } }; }
+    if (fail) fail('start', P, way); await scale(P.k); if (way !== 'mem') disk = await pen(way);
+    const S0 = srcs[cuts[0].s], whole = !P.mix && cuts.length === 1 && cuts[0].in === 0 && cuts[0].out >= S0.dur - .001;
+    out = new MB.Output(disk ? { format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(new WritableStream({ write: c => disk.write(c.position, c.data).catch(e => { throw Object.assign(Error('書き込みに失敗しました（' + (e.message || e) + '）'), { disk: true }); }) }), { chunked: true, chunkSize: 4 << 20 }) } : { format: new MB.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new MB.BufferTarget() });
+    const vs = new MB.CanvasSource(cv, { codec: 'avc', bitrate: P.rate, keyFrameInterval: 2, latencyMode: 'quality', ...(P.hw ? { hardwareAcceleration: P.hw } : {}) }); out.addVideoTrack(vs, { frameRate: FPS, maximumPacketCount: N + 30 }); let sound = async () => {};
+    if (whole && S0.a?.codec === 'aac') { /* 1本をそのまま使うときは、音も元のまま写す */ const as = new MB.EncodedAudioPacketSource('aac'); out.addAudioTrack(as, { maximumPacketCount: Math.ceil(D * S0.a.sampleRate / 1024) + 200 }); const cfg = await S0.a.getDecoderConfig(), it = new MB.EncodedPacketSink(S0.a).packets(); let pk = await it.next(), first = true; sound = async u => { while (!pk.done) { const x = pk.value; if (x.timestamp > u) return; if (x.timestamp >= 0 && x.timestamp < D) { await as.add(x, first ? { decoderConfig: cfg } : undefined); first = false; } pk = await it.next(); } }; }
+    else if (cuts.some(c => srcs[c.s].a)) { say('音をつないでいます'); const m = await mix(D), codec = await MB.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 256000 }) ? 'aac' : 'opus', as = new MB.AudioBufferSource({ codec, bitrate: 256000 }); out.addAudioTrack(as, { maximumPacketCount: Math.ceil(D * 100) + 200 }); let p = 0; sound = async u => { while (p < m.length && p / 48000 <= u) { const n = Math.min(24000, m.length - p), b = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: 48000 }); for (let q = 0; q < 2; q++) b.copyToChannel(m.getChannelData(q).subarray(p, p + n), q); await as.add(b); p += n; } }; }
     await out.start(); let i = 0; const ss = starts();
     for (const [ci, c] of cuts.entries()) {
       const S = srcs[c.s], e = ci === cuts.length - 1 ? N : Math.min(N, Math.ceil((ss[ci] + c.out - c.in) * FPS - 1e-6)), times = []; for (let k = i; k < e; k++) times.push(Math.min(S.dur - .001, Math.max(0, c.in + k / FPS - ss[ci]))); const K = cropOf(S.w, S.h, crop); let last = null, j = 0;
-      for await (const f of guard(new MB.VideoSampleSink(S.v).samplesAtTimestamps(times), 30000, 'この動画の映像を最後まで読めませんでした。mp4（H.264）で書き出し直すと使えます')) {
-        if (stop) throw Error('stop'); if (f) { last?.close(); last = f; } const t = i / FPS, p = Math.min(S.n - 1, Math.floor(times[j++] * FPS)); T = t; draw(t, D, (x, a, b, w, h) => { if (last) last.draw(x, ...K, a, b, w, h); }, S.bars.subarray(p * NB, p * NB + NB), st); await vs.add(t, 1 / FPS); await sound(t + .5);
-        if (++i % 15 === 0) { const p = i / N, left = (performance.now() - t0) / p * (1 - p) / 1000; $('exp2').value = p; $('exm').textContent = `書き出し中 ${Math.round(p * 100)}%（残り およそ${left > 90 ? Math.round(left / 60) + '分' : Math.max(1, Math.round(left)) + '秒'}）`; await new Promise(r => setTimeout(r)); }
-      } last?.close();
+      try { for await (const f of frames(S, times, P)) {
+        if (stop) throw Error('stop'); if (fail) fail('frame', P, way, i); if (f) { last?.close(); last = f; } const t = i / FPS, p = Math.min(S.n - 1, Math.floor(times[j++] * FPS)); T = t; draw(t, D, (x, a, b, w, h) => { if (last) last.draw(x, ...K, a, b, w, h); }, S.bars.subarray(p * NB, p * NB + NB), st); await late(vs.add(t, 1 / FPS), 40000, '映像の変換が止まりました'); await late(sound(t + .5), 40000, '音の変換が止まりました');
+        if (++i % 15 === 0) { const p = i / N, left = (performance.now() - t0) / p * (1 - p) / 1000; $('exp2').value = p; say(`書き出し中 ${Math.round(p * 100)}%（残り およそ${left > 90 ? Math.round(left / 60) + '分' : Math.max(1, Math.round(left)) + '秒'}）`); await new Promise(r => setTimeout(r)); }
+      } } finally { last?.close(); }
     }
-    await sound(1e9); $('exm').textContent = '仕上げています'; await out.finalize(); result = new Blob([out.target.buffer], { type: 'video/mp4' }); $('exp2').value = 1; $('exm').textContent = `できました（${W * k}×${H * k}、${mmss(D)}、${Math.round(result.size / 1e6)}MB）。「保存する」を押してください。`; $('save').hidden = false;
-  } catch (e) { try { await out?.cancel(); } catch {} $('ex').hidden = true; $('eer').textContent = e.message === 'stop' ? '書き出しを中止しました。' : '書き出せませんでした：' + (e.message || e); }
-  await scale(1); $('stop').hidden = true; $('exp').hidden = false; lock(false); go(0);
+    await sound(1e9); say('仕上げています'); await late(out.finalize(), 180000, '仕上げが止まりました'); const o = disk ? await disk.close() : { ref: null, file: new Blob([out.target.buffer], { type: 'video/mp4' }) };
+    /* できた動画を開いて、最後まで入っているか確かめる */
+    const chk = new MB.Input({ source: new MB.BlobSource(o.file), formats: MB.ALL_FORMATS }), len = await late(chk.computeDuration(), 30000, 'できた動画を開けませんでした'); chk.dispose?.(); if (Math.abs(len - D) > .7) throw Error('できた動画の長さが合いませんでした');
+    return { ...o, k: P.k, D };
+  } catch (e) { try { await late(out?.cancel() ?? Promise.resolve(), 5000, 'x'); } catch {} await disk?.kill(); throw e; }
+}
+$('exp').onclick = async () => {
+  if (runs.some(r => !byId(r.id))) return void ($('eer').textContent = '曲名が決まっていない所があります。「セットリスト」で曲を選んでください。');
+  pause(); await auto1(true); lock(true); stop = false; $('eer').textContent = ''; for (const i of ['save', 'exp', 'old', 'kept']) $(i).hidden = true; $('stop').hidden = $('stop').disabled = false; $('ex').hidden = false; $('exp2').value = 0; $('exm').textContent = '準備しています';
+  const q = $('q').value, L = plans(q), mine = sig(), was = kept?.ref; let n = 0, tip = '', ok = null, err = null, ways = ['file', 'parts', 'mem'], wake = null, hid = false; const onHide = () => { if (document.hidden) hid = true; else awake(); }, awake = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} }; awake(); document.addEventListener('visibilitychange', onHide);
+  /* 前回、書き出しの途中でページごと落ちていたら、1つ軽い設定から始める */
+  try { const c = JSON.parse(localStorage.getItem(RK)); if (c && c.q === q && c.n + 1 < L.length) { n = c.n + 1; tip = '前回は途中で止まったので、少し軽い設定で書き出しています。'; } } catch {}
+  if (PH || n) park();
+  while (n < L.length) {
+    const P = L[n]; if (!await MB.canEncodeVideo('avc', { width: Math.round(W * P.k), height: Math.round(H * P.k), bitrate: P.rate, ...(P.hw ? { hardwareAcceleration: P.hw } : {}) }).catch(() => false)) { if (P.k > 1 && !(L[n + 1]?.k > 1)) tip = 'この端末では4Kで書き出せないため、高画質で書き出しています。'; n++; continue; }
+    try { localStorage.setItem(RK, JSON.stringify({ q, n })); } catch {} hid = false; if (P.el) await unpark();
+    try { ok = await make(P, ways[0], m => { $('exm').textContent = (tip ? tip + '\n' : '') + m; }); break; }
+    catch (e) {
+      err = e; if (e.message === 'stop' || stop) break; console.warn('書き出しのやり直し', n, ways[0], e);
+      if (document.hidden || hid) { $('exm').textContent = 'ほかの画面を開いている間に止まりました。この画面に戻ると、自動でやり直します。'; await shown(); }
+      let gone = false; for (const S of new Set(cuts.map(c => srcs[c.s]))) try { await S.file.slice(0, 64).arrayBuffer(); } catch { gone = true; }
+      if (gone) { err = Error('元の動画を読めなくなりました。ページを開き直して「続きから再開する」を押し、同じ動画を選んでください'); break; }
+      try { await renew(); } catch {}
+      if ((e.disk || !/変換|映像|音/.test(e.message)) && ways.length > 1 && !P.tried) { P.tried = true; ways.shift(); tip = 'うまくいかなかったので、保管のしかたを変えてやり直しています。'; }
+      else if (hid && !P.again) { P.again = true; tip = 'もう一度やり直しています。'; }
+      else { n++; tip = 'うまくいかなかったので、設定を変えてやり直しています。'; L.forEach(x => x.mix = true); }
+      park(); if (stop) break;
+    }
+  }
+  try { localStorage.removeItem(RK); } catch {} document.removeEventListener('visibilitychange', onHide); try { wake?.release(); } catch {}
+  await scale(1);
+  if (ok) {
+    result = ok.file; kept = { ref: ok.ref, name: `digest_${($('date').value || 'live').replace(/-/g, '')}.mp4`, size: result.size, at: Date.now(), note: `${px(ok.k)}、${mmss(ok.D)}、${Math.max(1, Math.round(result.size / 1e6))}MB`, sig: mine }; await put1('out', ok.ref ? kept : null).catch(() => {}); if (was) await tidy(was);
+    const low = ok.k < (q === 'max' ? 2 : 1); $('exp2').value = 1; $('exm').textContent = `できました（${kept.note}）。「保存する」を押してください。${low ? '\nこの端末で無理なく書き出せるよう、画質を下げています。' : ''}`; $('save').hidden = false;
+  } else { $('ex').hidden = true; $('eer').textContent = stop || err?.message === 'stop' ? '書き出しを中止しました。' : '設定を変えて試しましたが、書き出せませんでした：' + (err?.message || err || 'この端末では動画を作れません') + '。ここまでの内容は残っています。'; if (kept) $('save').hidden = false; }
+  $('stop').hidden = true; $('exp').hidden = false; lock(false); await unpark(); go(0); stale();
 };
+$('exm').style.whiteSpace = 'pre-line';
+
+/* ---------- 自動保存と「続きから」 ---------- */
+/* 動画そのものは保存しない。どのファイルをどう使ったかと、調べた結果を残す */
+let job = null, fresh = uid(), last = '', saving = null, hand = null;
+const info = () => Object.fromEntries(['date', ...keep].map(i => [i, $(i).type === 'checkbox' ? $(i).checked : $(i).value]));
+/* できあがりに関わる内容。書き出した後に直したかどうかを見分ける */
+const sig = () => { const i = info(); delete i.len; delete i.fxd; delete i.dup; return JSON.stringify([srcs.map(s => fkey(s.file)), cuts, runs.map(r => [r.t, r.id, r.segs, r.nudge || 0, byId(r.id)?.title, byId(r.id)?.lyrics?.length, notes[r.id] || '']), fx.map(e => [e.s, e.q, e.type]), i, srcs.map(s => runs.map(r => s.ly[r.id] || 0))]); };
+function stale() { const on = !!kept && !busy && cuts.length > 0 && !$('save').hidden, ch = on && kept.sig !== sig(); $('old').hidden = !ch; if (ch) $('old').textContent = '内容を直しました。もう一度書き出してください。'; $('exp').textContent = ch ? 'もう一度書き出す' : '動画を書き出す'; $('save').textContent = ch ? '直す前の動画を保存する' : '保存する'; $('save').classList.toggle('go', !ch); if (ch) $('ex').hidden = true; }
+async function auto1(force) {
+  if (!srcs.length || busy && !force || saving) return saving; const body = { id: fresh, cuts, solo, sel, fx: fx.map(e => ({ s: e.s, q: e.q, type: e.type })), nud, notes, runs: solo ? runs : null, info: info(), files: srcs.map(s => ({ key: fkey(s.file), name: s.file.name, size: s.file.size, dur: s.dur, man: s.man, guess: s.guess, segs: s.segs, gain: s.gain })) }, now = JSON.stringify(body);
+  if (now === last) return; return saving = (async () => { try {
+    for (const s of srcs) if (!s.stored) { const th = await new Promise(r => s.th.toBlob(r, 'image/jpeg', .8)); await put1('an:' + fkey(s.file), { an: { bars: s.bars, loud: s.loud, on: s.on, feat: s.feat, lum: s.lum, mot: s.mot, step: s.step, n: s.n }, th: await th.arrayBuffer() }); s.stored = true; }
+    job = { ...JSON.parse(now), at: Date.now(), T }; await put1('job', job); last = now; } catch {} finally { saving = null; } })();
+}
+setInterval(() => { if (!busy && srcs.length) { auto1(); stale(); } }, 1200);
+addEventListener('pagehide', () => auto1()); document.addEventListener('visibilitychange', () => { if (document.hidden) auto1(); });
+const when = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+function backUI(need) {
+  $('back').hidden = !job || srcs.length > 0; if (!job) return; $('backm').textContent = need ? 'あと、次の動画を選んでください。' : `${when(job.at)} まで作っていたもの（${job.files.length}本の動画、${mmss(job.cuts.reduce((a, c) => a + c.out - c.in, 0))}）です。ボタンを押して、同じ動画をまとめて選ぶと元どおりになります。`;
+  $('backl').textContent = ''; (need || job.files).forEach(f => { const l = document.createElement('li'); l.textContent = `${f.name}（${mmss(f.dur).replace(/\.\d$/, '')}）`; $('backl').append(l); }); $('resume').textContent = need ? '残りの動画を選ぶ' : '続きから再開する'; $('skipm').hidden = !need || !job.cuts.some(c => hand?.[c.s]);
+}
+$('resume').onclick = () => $('fv3').click();
+$('fv3').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) resume(f); };
+$('forget').onclick = async () => { job = null; hand = null; $('back').hidden = true; await del1('job'); await tidy(); };
+$('skipm').onclick = () => rebuild(true);
+/* 選ばれたファイルが、前回のどの動画かを見つける。iPhoneでは名前や大きさが変わることがあるので、長さでも見る */
+async function resume(files) {
+  if (busy) return; $('backe').textContent = ''; hand ??= job.files.map(() => null); lock(true); const list0 = []; an('動画を確かめています', 0);
+  for (const f of files) { let d = -1; try { const i = new MB.Input({ source: new MB.BlobSource(f), formats: MB.ALL_FORMATS }); d = Math.min(await late((await i.getPrimaryVideoTrack()).computeDuration(), 20000, 'x'), 1800); i.dispose?.(); } catch {} list0.push({ f, d }); }
+  const pairs = []; list0.forEach((x, a) => job.files.forEach((j, b) => { if (hand[b]) return; const near = Math.abs(x.d - j.dur) < .12, v = (x.f.size === j.size ? 4 : 0) + (x.f.name === j.name ? 2 : 0) + (near ? 3 : 0); if (near && v >= 3 || x.f.size === j.size) pairs.push([v, a, b]); })); pairs.sort((x, y) => y[0] - x[0]); const ua = new Set(), ub = new Set(); for (const [, a, b] of pairs) if (!ua.has(a) && !ub.has(b)) { ua.add(a); ub.add(b); hand[b] = list0[a].f; }
+  lock(false); $('an').hidden = true; if (ua.size < files.length) $('backe').textContent = `${files.length - ua.size}本は、前回の動画と合いませんでした。`;
+  if (hand.every(Boolean)) return rebuild(); backUI(job.files.filter((f, i) => !hand[i]));
+}
+async function rebuild(part) {
+  if (busy) return; const J = job, map = [], err = []; $('skipm').hidden = true; $('ver').textContent = ''; lock(true);
+  try {
+    for (const [i, j] of J.files.entries()) { map[i] = -1; const f = hand[i]; if (!f) continue; const say = p => an(`${i + 1} / ${J.files.length}本目　${f.name} を開いています`, (i + p) / J.files.length); say(0); let old = null; try { old = await get1('an:' + j.key); } catch {} if (old && old.an.n !== Math.max(1, Math.floor(j.dur * FPS))) old = null;
+      try { let S; try { S = await loadSrc(f, say, old); if (old && S.bars.length < S.n * NB) S.n = Math.floor(S.bars.length / NB); } catch (e) { if (!old) throw e; document.querySelectorAll('video.off').forEach(v => { if (!srcs.some(s => s.el === v)) v.remove(); }); S = await loadSrc(f, say); } Object.assign(S, { segs: j.segs, man: j.man, guess: j.guess, gain: j.gain }); S.ly = lyAll()[j.key] || lyAll()[fkey(f)] || {}; if (fkey(f) !== j.key && Object.keys(S.ly).length) keepLy(S); map[i] = srcs.push(S) - 1; } catch (e) { document.querySelectorAll('video.off').forEach(v => { if (!srcs.some(s => s.el === v)) v.remove(); }); err.push(e.message || String(e)); } }
+    if (!srcs.length) throw Error(err[0] || '動画を開けませんでした');
+    for (const k in J.info) if ($(k)) $(k)[$(k).type === 'checkbox' ? 'checked' : 'value'] = J.info[k]; if ($(('wv')).value) wvOn();
+    const mv = a => a.filter(c => map[c.s] >= 0).map(c => ({ ...c, s: map[c.s] })); cuts = mv(J.cuts); fx = mv(J.fx); nud = J.nud || {}; notes = J.notes || {}; past = []; sel = Math.min(J.sel, Math.max(0, cuts.length - 1)); solo = J.solo && srcs.length === J.files.length; fresh = J.id; hand = null; if (!cuts.length) auto(); T = 0; sync(); if (solo && J.runs) { runs = J.runs; list(); cutList(); fxList(); }
+    const t = J.T || 0; $('back').hidden = true; $('cutS').hidden = $('addf').hidden = false; $('fvn').textContent = `${srcs.length}本の動画を読み込みました`; $('more').textContent = ''; $('more').append(new Option('カットを足す', '')); srcs.forEach((s, i) => $('more').append(new Option(s.name + ' から', i))); an(`続きから再開しました。${part || err.length ? '外れた動画の分は、カットからも外しています。' : ''}`, null); $('ver').textContent = err.join('　'); lock(false); await fonts(); if (kept) { $('save').hidden = false; $('kept').hidden = true; } go(Math.min(t, total() - .05)); stale();
+  } catch (e) { hand = null; lock(false); $('an').hidden = true; $('backe').textContent = e.message || String(e); backUI(); }
+}
+/* 開いたとき: 書き出し済みの動画と、前回の続きを出す */
+async function recall() {
+  try { const o = await get1('out'); if (o?.ref) { try { result = await openOut(o.ref); kept = o; $('kept').hidden = false; $('keptm').textContent = `${when(o.at)} に書き出した動画（${o.note}）が残っています。`; } catch { await del1('out'); } } } catch {}
+  try { const j = await get1('job'); if (j?.files?.length) { job = j; let c = null; try { c = JSON.parse(localStorage.getItem(RK)); } catch {} backUI(); if (c) $('backm').textContent = '書き出しの途中で止まりました。' + $('backm').textContent + 'もう一度書き出すと、少し軽い設定で始めます。'; } } catch {}
+  if (!srcs.length) tidy(); navigator.storage?.persist?.().catch(() => {});
+}
+$('kdel').onclick = async () => { const o = kept; kept = null; result = null; $('kept').hidden = true; await del1('out'); await tidy(); };
 const saver = window.claude?.use ? window.claude.use('downloads') : Promise.resolve(null);
 async function save(filename, data) { const d = await saver; if (d) return d.save({ filename, data }); if (window.claude) throw Error('この画面では保存できません。ブラウザで開き直してください'); const a = document.createElement('a'); a.href = URL.createObjectURL(data); a.download = filename; a.click(); }
 const said = e => e?.code === 'declined' ? '保存をやめました。もう一度押すと保存できます。' : '保存できませんでした：' + (e?.message || e);
-$('save').onclick = async () => { try { $('eer').textContent = ''; await save(`digest_${($('date').value || 'live').replace(/-/g, '')}.mp4`, result); } catch (e) { $('eer').textContent = said(e); } };
+/* iPhone・iPad・Androidは共有の画面を出す（「ビデオを保存」で写真アプリに入る）。使えないときはダウンロード */
+async function give(btn, er) {
+  if (!result || !kept) return; er.textContent = ''; btn.disabled = true;
+  try {
+    const f = new File([result], kept.name, { type: 'video/mp4' }); if (PH && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return void (er.textContent = '保存をやめました。もう一度押すと保存できます。'); } }
+    await save(kept.name, result);
+  } catch (e) { er.textContent = said(e); } finally { btn.disabled = false; }
+}
+if (PH) document.querySelectorAll('#save, #ksave').forEach(b => { const p = document.createElement('small'); p.textContent = '共有の画面で「ビデオを保存」を選ぶと、写真アプリに入ります。'; p.style.flexBasis = '100%'; if (b.id === 'ksave') b.parentNode.append(p); else { b.parentNode.append(p); new MutationObserver(() => { p.hidden = b.hidden; }).observe(b, { attributes: true }); p.hidden = true; } });
+$('save').onclick = () => give($('save'), $('eer')); $('ksave').onclick = () => give($('ksave'), $('kerr'));
 
 /* ---------- 曲の登録 ---------- */
 const nameOf = f => f.normalize('NFC').replace(/\.[^.]+$/, '').replace(/^\d{1,3}[_\-. ]+|^\d{6}[_\- ]+/, '').replace(/[_ \-]*(fi?na?l ?mix|for ?live|live[-_ ]?(off)?[-_ ]?\d*$|master|mao0|minus\d|m1$|inst$|base$|\d+khz|\[).*$/i, '').replace(/[_ ]+$/, '').replace(/_/g, ' ') || f;
@@ -469,11 +661,11 @@ const needLy = () => { $('nly').hidden = songs.some(s => s.text); };
 
 /* ---------- 画面の切り替えと初期化 ---------- */
 const tab = m => { $('make').hidden = !m; $('lib').hidden = m; $('t1').setAttribute('aria-selected', m); $('t2').setAttribute('aria-selected', !m); pause(); paint(); }; $('t1').onclick = () => tab(true); $('t2').onclick = () => tab(false);
-const keep = ['venue', 'event', 'lyr', 'crop', 'len', 'q', 'fxj', 'fxd', 'fxp', 'wv']; try { const o = JSON.parse(localStorage.getItem('gc-digest-info') || '{}'); keep.forEach(k => { if (k in o) $(k)[$(k).type === 'checkbox' ? 'checked' : 'value'] = o[k]; }); } catch {}
+const keep = ['venue', 'event', 'lyr', 'crop', 'len', 'dup', 'q', 'fxj', 'fxd', 'fxp', 'wv']; try { const o = JSON.parse(localStorage.getItem('gc-digest-info') || '{}'); keep.forEach(k => { if (k in o) $(k)[$(k).type === 'checkbox' ? 'checked' : 'value'] = o[k]; }); } catch {}
 if (!$('date').value) { const d = new Date(); $('date').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 let ft; keep.forEach(k => $(k).addEventListener('input', () => { try { localStorage.setItem('gc-digest-info', JSON.stringify(Object.fromEntries(keep.map(i => [i, $(i).type === 'checkbox' ? $(i).checked : $(i).value])))); } catch {} fonts(); paint(); }));
 /* キャンバスで使う前に、使う文字のフォントを読む */
-async function fonts() { const s = songs.map(x => x.title + (x.text || '')).join('') + $('venue').value + $('event').value + blank.title + '会場名イベント名歌詞はここに出ます', k = [...new Set(s)].join(''); if (k === ft) return; ft = k; try { await Promise.all([document.fonts.load('40px Anton', 'A0'), document.fonts.load('900 40px "Zen Kaku Gothic New"', k), document.fonts.load('800 38px "Shippori Mincho B1"', k)]); } catch {} paint(); }
+async function fonts() { const s = songs.map(x => x.title + (x.text || '')).join('') + $('venue').value + $('event').value + Object.values(notes).join('') + runs.map(r => isMC(r.id) ? r.id : '').join('') + '（新曲カバー初披露）' + blank.title + '会場名イベント名歌詞はここに出ます', k = [...new Set(s)].join(''); if (k === ft) return; ft = k; try { await Promise.all([document.fonts.load('40px Anton', 'A0'), document.fonts.load('900 40px "Zen Kaku Gothic New"', k), document.fonts.load('800 38px "Shippori Mincho B1"', k)]); } catch {} paint(); }
 $('dl').addEventListener('close', fonts);
 try {
   [logo, demo] = await Promise.all([loadImg('logo.png'), loadImg('demo.jpg')]);
@@ -497,6 +689,7 @@ try {
   } catch {}
   sortSongs();
   { const img = {}, get = j => img[j] ??= fetch(`jk/${j}.jpg`).then(r => r.blob()).then(b => /^image/.test(b.type) ? b : null).catch(() => null); await Promise.all(songs.map(async s => { if (s.jacket) try { await loadBlob(s.jacket); return; } catch {} const j = PRE[rank(s)]?.[1], b = j && await get(j); if (b) { s.jacket = b; await store(s).catch(() => {}); } })); }
-  await Promise.all([...songs, blank].map(face)); fxTiles(); wvTiles(); fxList(); await fonts(); grid(); paint(); needLy();
+  await Promise.all([...songs, blank].map(face)); fxTiles(); wvTiles(); fxList(); await fonts(); grid(); paint(); needLy(); await recall();
 } catch (e) { $('ver').textContent = '準備に失敗しました：' + e.message; }
-window.__t = { get runs() { return runs; }, get songs() { return songs; }, get result() { return result; }, get cuts() { return cuts; }, get srcs() { return srcs; }, get T() { return T; }, get fx() { return fxs; }, go, chorus };
+newVer(true);
+window.__t = { get notes() { return notes; }, get only() { return only; }, get playing() { return playing; }, newVer, flush: () => auto1(true), get job() { return job; }, set fail(f) { fail = f; }, get fail() { return fail; }, get runs() { return runs; }, get songs() { return songs; }, get result() { return result; }, get cuts() { return cuts; }, get srcs() { return srcs; }, get T() { return T; }, get fx() { return fxs; }, go, chorus };
