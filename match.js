@@ -88,9 +88,18 @@ function match(live, songs, progress = () => {}) {
 }
 
 if (typeof module !== 'undefined') module.exports = { features, match, FPS, BANDS };
-else self.onmessage = e => {
+else self.onmessage = async e => {
   const { job, kind, pcm, live, songs } = e.data;
   if (kind === 'ping') return self.postMessage({ ready: 1 });
+  /* 書き出した動画を、端末の中へ少しずつ書き込む */
+  if (kind === 'fopen' || kind === 'fw' || kind === 'fclose') {
+    try {
+      if (kind === 'fopen') { const h = await (await navigator.storage.getDirectory()).getFileHandle(e.data.name, { create: true }); self.pen = await h.createSyncAccessHandle(); self.pen.truncate(0); }
+      else if (kind === 'fw') { const d = new Uint8Array(e.data.buf); if (self.pen.write(d, { at: e.data.pos }) !== d.length) throw Error('空き容量が足りません'); }
+      else { self.pen.flush(); self.pen.close(); }
+      self.postMessage({ job, done: 1 });
+    } catch (x) { self.postMessage({ job, error: String(x && x.message || x) }); } return;
+  }
   try {
     if (kind === 'feat') { const f = features(pcm); self.postMessage({ job, done: f }, [f.buffer]); }
     else self.postMessage({ job, done: match(live, songs, p => self.postMessage({ job, p })) });

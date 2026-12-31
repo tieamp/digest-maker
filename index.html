@@ -21,7 +21,7 @@ input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--y);flex:none}
 </style></head><body>
 <style>
 header{display:flex;align-items:center;gap:16px;padding:14px max(16px,3vw);flex-wrap:wrap}header h1{font-size:22px;font-weight:900;margin-right:auto}
-nav{display:flex;border:1px solid var(--ln);border-radius:10px;overflow:hidden}nav button{border:0;border-radius:0}nav [aria-selected=true]{background:var(--y);color:#0b1430}
+#top{grid-column:1/-1;margin-bottom:-28px}#top section{margin-bottom:28px}#top:not(:has(section:not([hidden]))){display:none}@media(max-width:560px){header h1 #verno{display:block;margin:0}}#verno{margin-left:12px;font-size:14px;font-weight:500;white-space:nowrap}nav{display:flex;border:1px solid var(--ln);border-radius:10px;overflow:hidden}nav button{border:0;border-radius:0}nav [aria-selected=true]{background:var(--y);color:#0b1430}
 main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:28px;padding:0 max(16px,3vw) 48px;align-items:start;max-width:1320px;margin:auto}
 #left{position:sticky;top:12px}#cv{display:block;width:100%;max-height:calc(100vh - 150px);object-fit:contain;object-position:top;border-radius:10px}
 #jump{margin-top:8px}.lpb{display:grid;gap:10px;padding-top:4px}.lpb button{padding-inline:14px}.lpb .big{min-height:76px;font-size:20px;font-weight:900;line-height:1.35}.lns button{display:flex;justify-content:space-between;gap:12px;align-items:center}.lns small{flex:none;font-variant-numeric:tabular-nums}.lns .on small{color:inherit}.lns .nx{border-color:var(--y)}.fx button{min-height:38px;padding:4px 12px;font-size:14px}
@@ -39,6 +39,10 @@ video.off{position:fixed;left:-9999px;top:0;width:320px;height:180px;pointer-eve
 </style>
 <header><h1>ダイジェスト動画メーカー</h1><nav role="tablist"><button id="t1" role="tab" aria-selected="true">動画を作る</button><button id="t2" role="tab" aria-selected="false">曲の登録</button></nav></header>
 <main id="make">
+ <div id="top">
+  <section id="kept" hidden><h2>書き出し済みの動画</h2><p id="keptm" class="sub"></p><div class="row" style="margin-top:10px"><button id="ksave" class="go">保存する</button><button id="kdel">この動画を消す</button></div><p id="kerr" class="err"></p></section>
+  <section id="back" hidden><h2>前回の続きがあります</h2><p id="backm" class="sub"></p><ul id="backl" class="sub" style="margin:8px 0 0;padding-left:20px"></ul><div class="row" style="margin-top:10px"><button id="resume" class="go">続きから再開する</button><button id="skipm" hidden>見つからない動画を外して続ける</button><button id="forget">続きを消す</button><input id="fv3" type="file" accept="video/*,.mov,.mp4" multiple hidden></div><p id="backe" class="err"></p></section>
+ </div>
  <div id="left"><canvas id="cv" width="1080" height="1350" aria-label="完成イメージ"></canvas>
   <div id="bar" class="row"><button id="play" disabled>再生</button><input id="seek" type="range" min="0" max="1" step="0.01" value="0" disabled aria-label="再生位置"><output id="now">見本</output></div>
   <div class="row" id="jump"><button id="b5" disabled>5秒戻す</button><button id="f5" disabled>5秒送る</button></div></div>
@@ -57,7 +61,7 @@ video.off{position:fixed;left:-9999px;top:0;width:320px;height:180px;pointer-eve
    <label>日付<input id="date" type="date"></label><label>会場<input id="venue" placeholder="会場名"></label><label class="w">イベント名<input id="event" placeholder="イベント名"></label></div>
    <label class="ck"><input id="lyr" type="checkbox" checked>歌詞を表示する</label>
    <label class="ck"><input id="crop" type="checkbox" checked>元の動画に入っているロゴと曲名を隠す（少し拡大します）</label></section>
-  <section><h2>書き出し</h2><p class="sub">縦長のmp4になります。書き出し中は、このタブを開いたままにしてください。</p><label class="ln" style="margin-top:10px">画質 <select id="q"><option value="max">最高画質 4K（2160×2700）</option><option value="high" selected>高画質（1080×1350）</option><option value="std">軽め（1080×1350）</option></select></label><div class="row" style="margin-top:10px"><button id="exp" class="go" disabled>動画を書き出す</button><button id="stop" hidden>中止</button><button id="save" class="go" hidden>保存する</button></div>
+  <section><h2>書き出し</h2><p class="sub">縦長のmp4になります。書き出し中は、この画面を開いたままにしてください。書き出した後も、直して何度でも書き出せます。</p><label class="ln" style="margin-top:10px">画質 <select id="q"><option value="max">最高画質 4K（2160×2700）</option><option value="high" selected>高画質（1080×1350）</option><option value="std">軽め（1080×1350）</option></select></label><div class="row" style="margin-top:10px"><button id="exp" class="go" disabled>動画を書き出す</button><button id="stop" hidden>中止</button><button id="save" class="go" hidden>保存する</button></div><p id="old" class="err" role="status" hidden></p>
    <div id="ex" hidden><p id="exm" style="margin-top:10px"></p><progress id="exp2" max="1" value="0"></progress></div><p id="eer" class="err"></p></section>
  </div></main>
 <style>
@@ -78,4 +82,4 @@ dialog h3{font-size:17px;font-weight:900;margin:18px 0 6px}#ls{list-style:none;m
  <h3>歌詞のタイミング</h3><p class="sub">最初の1回だけ、曲を流しながら歌い出しに合わせてボタン（またはスペースキー）を押します。次のライブからは自動で合います。</p>
  <div class="row" style="margin-top:8px"><button id="ab5">5秒戻す</button><button id="sp">曲を流す</button><button id="af5">5秒送る</button><button id="tap" class="go" disabled>この行を歌い始めた</button><button id="gap" disabled>歌詞を消す（間奏）</button><button id="un">1つ戻す</button></div><audio id="ad" controls style="width:100%;margin-top:10px"></audio><ol id="ls"></ol>
  <div class="row"><button id="del" style="color:var(--r)">この曲を削除</button><span id="dm" class="sub"></span></div></dialog>
-<script type="module" src="js/app-e6de5a02.js"></script></body></html>
+<script type="module" src="js/app-13a9e8a0.js"></script></body></html>
